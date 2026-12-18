@@ -232,7 +232,9 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     env:
-      HUB_TOKEN: ${{ secrets.HUB_DISPATCH_TOKEN }}
+      # Les binaires sont publies dans le depot public dedie : le depot source peut rester prive.
+      RELEASE_REPO: monority/monority-companion-releases
+      RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
     steps:
       - name: Résoudre version
         id: meta
@@ -247,6 +249,13 @@ jobs:
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           echo "tag=v${VER}" >> "$GITHUB_OUTPUT"
           echo "draft=${DRAFT}" >> "$GITHUB_OUTPUT"
+
+      - name: Vérifier le jeton de publication
+        run: |
+          if [ -z "$RELEASE_TOKEN" ]; then
+            echo "::error::Secret RELEASE_TOKEN manquant. Ajoute un PAT fine-grained (Contents: Read and write sur ${RELEASE_REPO} et monority/monority-hub) dans Settings > Secrets and variables > Actions."
+            exit 1
+          fi
 
       - name: Télécharger tous les artefacts OS
         uses: actions/download-artifact@v4
@@ -269,21 +278,34 @@ jobs:
           }
           EOF
 
-      - name: Publier la Release GitHub
+      - name: Publier la Release GitHub (dépôt public de releases)
         uses: softprops/action-gh-release@v2
         with:
+          repository: ${{ env.RELEASE_REPO }}
+          token: ${{ env.RELEASE_TOKEN }}
           tag_name: ${{ steps.meta.outputs.tag }}
           name: Monority Companion ${{ steps.meta.outputs.tag }}
           draft: ${{ steps.meta.outputs.draft == 'true' }}
-          generate_release_notes: true
+          body: |
+            ## Monority Companion ${{ steps.meta.outputs.tag }}
+
+            Binaires officiels pour Windows, macOS (Universal) et Linux.
+
+            - **Windows** : `.exe` portable, installateur NSIS, `.msi`, `SHA256SUMS-windows.txt`
+            - **macOS** : `.dmg` universel, `.tar.gz`, `SHA256SUMS-macos.txt`
+            - **Linux** : `.AppImage`, `.deb`, `.tar.gz`, `SHA256SUMS-linux.txt`
+            - **Mise à jour** : `latest.json`
+
+            Site officiel : https://monority.dev
           files: |
             release-assets/*
 
       - name: Déclencher la synchronisation du Hub central (optionnel)
-        if: env.HUB_TOKEN != ''
+        if: env.RELEASE_TOKEN != ''
         run: |
           curl -fsSL -X POST \
             -H "Accept: application/vnd.github+json" \
-            -H "Authorization: Bearer ${HUB_TOKEN}" \
+            -H "Authorization: Bearer ${RELEASE_TOKEN}" \
             https://api.github.com/repos/monority/monority-hub/dispatches \
-            -d '{"event_type":"app-released","client_payload":{"app":"monority-companion","tag":"${{ steps.meta.outputs.tag }}"}}'
+            -d '{"event_type":"app-released","client_payload":{"app":"monority-companion","tag":"${{ steps.meta.outputs.tag }}"}}' \
+            || echo "Avertissement : dispatch du Hub impossible (verifie les droits du jeton sur monority-hub)."

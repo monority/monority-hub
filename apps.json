@@ -14,6 +14,7 @@
       "slug": "monority-companion",
       "name": "Monority Companion",
       "repo": "monority/monority-companion",
+      "releaseRepo": "monority/monority-companion-releases",
       "summary": "Application desktop Tauri v2 (Rust + React/Vite) multi-OS : Windows (.exe portable, NSIS, MSI), macOS (universal .dmg + .tar.gz) et Linux (.AppImage, .deb, .tar.gz).",
       "homepage": "https://monority.dev",
       "docPath": "README.md"
@@ -22,6 +23,7 @@
       "slug": "monority-memory",
       "name": "Monority Memory (monomory)",
       "repo": "monority/monority-memory",
+      "releaseRepo": "monority/monority-memory-releases",
       "summary": "Serveur Node.js 22+ avec node:sqlite intégré, CLI npm (monomory), serveur MCP, tarball npm (.tgz) et image Docker multi-arch (amd64/arm64).",
       "homepage": "https://monority.dev",
       "docPath": "README.md"

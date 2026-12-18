@@ -38,6 +38,10 @@ And if you write code with AI tools (Claude Code, Codex, Cursor, Gemini CLI, Cop
 
 Your settings are stored next to the app (or in your user folder) — nothing is uploaded.
 
+> **Windows notes**
+> - The portable `.exe` is a single self-contained file: `WebView2Loader` is linked statically (Tauri v2 default), so no DLL needs to sit next to it. Only the Microsoft Edge WebView2 Runtime is required, and it is already present on Windows 11 (and most updated Windows 10 machines).
+> - Binaries are not code-signed yet. `SHA256SUMS-windows.txt` lets you verify integrity, but it does **not** remove the SmartScreen "Unknown publisher" prompt (choose **More info → Run anyway**). Signing with **Azure Trusted Signing** (~$10/month) is the planned future option to clear SmartScreen.
+
 ### macOS 13+ (Ventura or newer)
 
 Open Terminal and paste:
@@ -47,6 +51,14 @@ curl -fsSL https://monority.dev/install.sh | sh
 ```
 
 Or download the `.dmg` from [monority.dev](https://monority.dev) / the [Releases page](https://github.com/monority/monority-companion/releases).
+
+> **macOS Gatekeeper (Sonoma / Sequoia):** builds are not signed or notarized by Apple yet. After dragging the app into `/Applications`, macOS may block the first launch. Either run:
+>
+> ```sh
+> xattr -cr "/Applications/Universal Desktop Companion.app"
+> ```
+>
+> or open **System Settings → Privacy & Security** and click **Open Anyway**. The installer script (`install.sh`) prints the same reminder after opening the `.dmg`.
 
 ### Linux (Ubuntu 22.04+, Fedora, Arch — x64)
 
@@ -58,7 +70,12 @@ curl -fsSL https://monority.dev/install.sh | sh
 
 Or grab the **AppImage** (portable, just `chmod +x` and run) / **`.deb`** package from the [Releases page](https://github.com/monority/monority-companion/releases).
 
-> The installers verify the download against a published SHA-256 checksum before touching your system.
+> **Linux notes**
+> - Release builds are produced on Ubuntu 22.04 (`x86_64`), bundling only `.deb` and `.AppImage` (`NO_STRIP=true`, `APPIMAGE_EXTRACT_AND_RUN=1`). ARM64 builds would require a future `ubuntu-22.04-arm` runner.
+> - When the AppImage folder is writable, the app stores its data in `./data` next to the AppImage; otherwise it falls back to `~/.config/universal-desktop-companion`. Set `MONORITY_DATA_DIR` to force a directory.
+> - If AppImage execution fails because FUSE is unavailable, run it with `--appimage-extract-and-run` (or `APPIMAGE_EXTRACT_AND_RUN=1`).
+
+> The installers verify the download against a published SHA-256 checksum before touching your system. See [`docs/RELEASE.md`](./docs/RELEASE.md) for the full release pipeline (canonical artifact names, Hub update manifest and redirects).
 
 ---
 

@@ -6,6 +6,18 @@
 
 ## @monority/ui (`monority/lib-monority-react`)
 
+### [`v1.2.0-beta.6`](https://github.com/monority/lib-monority-react/releases/tag/v1.2.0-beta.6) — Tag v1.2.0-beta.6 (2026-12-17)
+
+Tag Git détecté automatiquement.
+
+### [`v1.2.0-beta.1`](https://github.com/monority/lib-monority-react/releases/tag/v1.2.0-beta.1) — Tag v1.2.0-beta.1 (2026-12-17)
+
+Tag Git détecté automatiquement.
+
+### [`archive/tokens-json-d899d22`](https://github.com/monority/lib-monority-react/releases/tag/archive%2Ftokens-json-d899d22) — Tag archive/tokens-json-d899d22 (2026-12-17)
+
+Tag Git détecté automatiquement.
+
 ## Monority Font (`monority/monority-font`)
 
 ### [`v1.0.0-beta.3`](https://github.com/monority/monority-font/releases/tag/v1.0.0-beta.3) — Tag v1.0.0-beta.3 (2026-12-01)

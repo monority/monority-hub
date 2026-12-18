@@ -37,29 +37,35 @@ function slugify(input) {
 }
 
 async function fetchAppState(app) {
-  const repoData = await ghJson(`/repos/${app.repo}`);
+  // `repo` reste le depot source (eventuellement prive). `releaseRepo` (optionnel)
+  // est le depot public ou sont publies les binaires et les releases.
+  const releaseRepo = app.releaseRepo || app.repo;
+  const sourceRepoData = await ghJson(`/repos/${app.repo}`);
+  const releaseRepoData =
+    releaseRepo === app.repo ? sourceRepoData : await ghJson(`/repos/${releaseRepo}`);
+  const repoData = sourceRepoData || releaseRepoData;
   if (!repoData) {
     console.warn(`[skip] Dépôt introuvable ou privé sans token : ${app.repo}`);
     return {
       ...app,
       latestVersion: '—',
-      releaseUrl: `https://github.com/${app.repo}/releases`,
+      releaseUrl: `https://github.com/${releaseRepo}/releases`,
       licenseSpdx: '—',
       releases: [],
     };
   }
 
-  let releases = (await ghJson(`/repos/${app.repo}/releases?per_page=5`)) || [];
+  let releases = (await ghJson(`/repos/${releaseRepo}/releases?per_page=5`)) || [];
   releases = releases.filter((r) => !r.draft);
 
   if (releases.length === 0) {
-    const tags = (await ghJson(`/repos/${app.repo}/tags?per_page=5`)) || [];
+    const tags = (await ghJson(`/repos/${releaseRepo}/tags?per_page=5`)) || [];
     releases = tags.map((t) => ({
       tag_name: t.name,
       name: `Tag ${t.name}`,
       published_at: repoData.pushed_at,
       body: 'Tag Git détecté automatiquement.',
-      html_url: `https://github.com/${app.repo}/releases/tag/${encodeURIComponent(t.name)}`,
+      html_url: `https://github.com/${releaseRepo}/releases/tag/${encodeURIComponent(t.name)}`,
       assets: [],
     }));
   }
@@ -106,7 +112,7 @@ async function fetchAppState(app) {
     summary: app.summary || repoData.description || '',
     homepage: app.homepage || repoData.homepage || '',
     latestVersion: latest?.tag_name || '—',
-    releaseUrl: latest?.html_url || `https://github.com/${app.repo}/releases`,
+    releaseUrl: latest?.html_url || `https://github.com/${releaseRepo}/releases`,
     downloads,
     licenseSpdx,
     docContent,
@@ -163,7 +169,7 @@ async function main() {
       state = {
         ...app,
         latestVersion: '-',
-        releaseUrl: `https://github.com/${app.repo}/releases`,
+        releaseUrl: `https://github.com/${app.releaseRepo || app.repo}/releases`,
         downloads: {},
         licenseSpdx: '-',
         docContent: null,
@@ -207,6 +213,7 @@ async function main() {
   readme.push(`| ${headersRow.join(' | ')} |`, `| ${sepRow.join(' | ')} |`);
 
   for (const app of results) {
+    const publicRepo = app.releaseRepo || app.repo;
     const dlParts = [];
     if (app.downloads?.windows) dlParts.push(`[Win](${app.downloads.windows})`);
     if (app.downloads?.macos) dlParts.push(`[macOS](${app.downloads.macos})`);
@@ -217,7 +224,7 @@ async function main() {
         ? `[\`${esc(app.latestVersion)}\`](${app.releaseUrl}) · ${dlParts.join(' / ')}`
         : `[\`${esc(app.latestVersion)}\`](${app.releaseUrl})`;
     const cols = [
-      `**[${esc(app.name)}](https://github.com/${app.repo})**`,
+      `**[${esc(app.name)}](https://github.com/${publicRepo})**`,
       esc(app.summary || '—'),
       versionCell,
     ];
@@ -228,9 +235,10 @@ async function main() {
 
   readme.push('', '## Présentation rapide', '');
   for (const app of results) {
+    const publicRepo = app.releaseRepo || app.repo;
     readme.push(`### ${app.name}`, '', app.summary || '—', '');
     const links = [
-      `[Dépôt GitHub](https://github.com/${app.repo})`,
+      `[Dépôt GitHub](https://github.com/${publicRepo})`,
       `[Releases (${app.latestVersion})](${app.releaseUrl})`,
     ];
     if (app.downloads?.windows) links.push(`[Windows](${app.downloads.windows})`);
