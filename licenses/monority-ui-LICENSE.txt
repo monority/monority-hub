@@ -1,6 +1,8 @@
-MIT License
+Monority UI — Dual Licensing & Brand Protection
 
-Copyright (c) 2026 Ronan Chenu (Monority)
+1. Component Library (`packages/ui`, `packages/styles`, and `packages/astro`) — MIT License
+
+Copyright (c) 2026 Ronan Chenu
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -19,3 +21,15 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+2. Website, Brand, 3D Assets & Editorial Content (`apps/web`) — All Rights Reserved
+
+Copyright (c) 2026 Ronan Chenu. All Rights Reserved.
+
+The Monority website (`apps/web`), documentation site design, editorial copy,
+Monority name and brand marks (`apps/web/public/brand/*`, `og-image.png`,
+`favicon.svg`), and 3D Monolith scene (`apps/web/src/features/home/components/monolith/*`)
+are NOT covered by the MIT License and may not be copied, cloned, or
+redistributed without prior written permission.

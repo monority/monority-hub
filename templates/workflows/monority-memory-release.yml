@@ -23,6 +23,8 @@ jobs:
   npm-package:
     name: Build dist & tarball npm (monomory)
     runs-on: ubuntu-latest
+    env:
+      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
@@ -37,12 +39,18 @@ jobs:
           else
             VER="${GITHUB_REF_NAME#v}"
           fi
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          if [ "$VER" != "$PKG_VERSION" ]; then
+            echo "::error::Version cible ($VER) differente de package.json ($PKG_VERSION). Mets a jour package.json ou la version saisie."
+            exit 1
+          fi
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           echo "tag=v${VER}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
 
       - name: Installer les dépendances
         run: |
@@ -81,14 +89,15 @@ jobs:
 
       - name: Publier sur npm (optionnel si NPM_TOKEN configuré)
         if: env.NODE_AUTH_TOKEN != '' && (github.event_name == 'push' || inputs.publish_npm)
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish --access public
 
   docker-multiarch:
     name: Image Docker multi-arch (amd64 + arm64)
     needs: npm-package
     runs-on: ubuntu-latest
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -104,11 +113,26 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Connexion à Docker Hub (optionnel)
-        if: secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != ''
+        if: env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != ''
         uses: docker/login-action@v3
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ env.DOCKERHUB_TOKEN }}
+
+      - name: Preparer les tags Docker
+        id: tags
+        run: |
+          VERSION="${{ needs.npm-package.outputs.version }}"
+          {
+            echo "tags<<EOF"
+            echo "ghcr.io/monority/monomory:${VERSION}"
+            echo "ghcr.io/monority/monomory:latest"
+            if [ -n "$DOCKERHUB_USERNAME" ]; then
+              echo "${DOCKERHUB_USERNAME}/monomory:${VERSION}"
+              echo "${DOCKERHUB_USERNAME}/monomory:latest"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Build & push linux/amd64 + linux/arm64
         uses: docker/build-push-action@v6
@@ -116,21 +140,22 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: |
-            ghcr.io/monority/monomory:${{ needs.npm-package.outputs.version }}
-            ghcr.io/monority/monomory:latest
-            ${{ secrets.DOCKERHUB_USERNAME != '' && format('{0}/monomory:{1}', secrets.DOCKERHUB_USERNAME, needs.npm-package.outputs.version) || '' }}
-            ${{ secrets.DOCKERHUB_USERNAME != '' && format('{0}/monomory:latest', secrets.DOCKERHUB_USERNAME) || '' }}
+          tags: ${{ steps.tags.outputs.tags }}
 
   notify-hub:
     name: Synchroniser le Hub central
     needs: [npm-package, docker-multiarch]
-    if: always() && needs.npm-package.result == 'success' && secrets.HUB_DISPATCH_TOKEN != ''
+    if: always() && needs.npm-package.result == 'success'
     runs-on: ubuntu-latest
     steps:
-      - env:
+      - name: Declencher la synchronisation du Hub (optionnel)
+        env:
           HUB_TOKEN: ${{ secrets.HUB_DISPATCH_TOKEN }}
         run: |
+          if [ -z "$HUB_TOKEN" ]; then
+            echo "HUB_DISPATCH_TOKEN absent : le Hub se synchronisera au prochain passage planifie."
+            exit 0
+          fi
           curl -fsSL -X POST \
             -H "Accept: application/vnd.github+json" \
             -H "Authorization: Bearer ${HUB_TOKEN}" \

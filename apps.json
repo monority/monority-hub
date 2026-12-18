@@ -14,7 +14,7 @@
       "slug": "monority-companion",
       "name": "Monority Companion",
       "repo": "monority/monority-companion",
-      "summary": "Application desktop Tauri v2 (Rust + React/Vite) multi-OS : Windows (.exe portable, NSIS, MSI), macOS (universal .dmg) et Linux (.AppImage, .deb).",
+      "summary": "Application desktop Tauri v2 (Rust + React/Vite) multi-OS : Windows (.exe portable, NSIS, MSI), macOS (universal .dmg + .tar.gz) et Linux (.AppImage, .deb, .tar.gz).",
       "homepage": "https://monority.dev",
       "docPath": "README.md"
     },
@@ -22,14 +22,14 @@
       "slug": "monority-memory",
       "name": "Monority Memory (monomory)",
       "repo": "monority/monority-memory",
-      "summary": "Serveur Node.js 22+ avec node:sqlite intégré, CLI npm (monomory), serveur MCP et image Docker multi-arch (amd64/arm64).",
+      "summary": "Serveur Node.js 22+ avec node:sqlite intégré, CLI npm (monomory), serveur MCP, tarball npm (.tgz) et image Docker multi-arch (amd64/arm64).",
       "homepage": "https://monority.dev",
       "docPath": "README.md"
     },
     {
       "slug": "monority-ui",
       "name": "@monority/ui",
-      "repo": "monority/ui",
+      "repo": "monority/lib-monority-react",
       "summary": "Bibliothèque de plus de 130 composants React 19 & TypeScript, sobre, accessible et durable.",
       "homepage": "https://ui.monority.dev",
       "docPath": "README.md"
@@ -37,7 +37,7 @@
     {
       "slug": "monority-font",
       "name": "Monority Font",
-      "repo": "monority/font",
+      "repo": "monority/monority-font",
       "summary": "Police de caractères variable conçue sur mesure pour les interfaces de l'écosystème Monority.",
       "homepage": "https://font.monority.dev",
       "docPath": "README.md"
@@ -53,7 +53,7 @@
     {
       "slug": "skillswap",
       "name": "SkillSwap",
-      "repo": "monority/skillswap",
+      "repo": "monority/fullstack-skyllswap-react",
       "summary": "Plateforme d'échange de compétences 1:1 entre développeurs et designers avec crédits de temps et appels vidéo.",
       "homepage": "https://monority.dev",
       "docPath": "README.md"

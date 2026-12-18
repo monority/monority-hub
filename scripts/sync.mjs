@@ -154,7 +154,23 @@ async function main() {
   const results = [];
   for (const app of appList) {
     console.log(`Synchronisation de ${app.repo}...`);
-    const state = await fetchAppState({ ...app, syncDocs, syncLicenses });
+    let state;
+    try {
+      state = await fetchAppState({ ...app, syncDocs, syncLicenses });
+    } catch (err) {
+      // Un depot inaccessible ou une erreur API ne doit pas bloquer la synchro des autres apps.
+      console.warn(`[skip] Echec de synchronisation de ${app.repo} : ${err.message}`);
+      state = {
+        ...app,
+        latestVersion: '-',
+        releaseUrl: `https://github.com/${app.repo}/releases`,
+        downloads: {},
+        licenseSpdx: '-',
+        docContent: null,
+        licenseContent: null,
+        releases: [],
+      };
+    }
     results.push(state);
 
     if (syncDocs && state.docContent) {

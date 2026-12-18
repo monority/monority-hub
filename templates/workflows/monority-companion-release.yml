@@ -100,6 +100,11 @@ jobs:
           else
             VER="${GITHUB_REF_NAME#v}"
           fi
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          if [ "$VER" != "$PKG_VERSION" ]; then
+            echo "::error::Version cible ($VER) differente de package.json ($PKG_VERSION). Mets a jour package.json ou la version saisie."
+            exit 1
+          fi
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           echo "tag=v${VER}" >> "$GITHUB_OUTPUT"
 
@@ -164,14 +169,9 @@ jobs:
 
       - name: Build Tauri — macOS Universal (.dmg)
         if: matrix.os_label == 'macos'
-        env:
-          CI: true
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        # Build non signe (Gatekeeper: xattr -cr ou Reglages Systeme > Confidentialite et securite > Ouvrir quand meme).
+        # Pour signer plus tard, ajoute les secrets APPLE_* en env de ce step (ne pas passer de valeurs vides :
+        # Tauri les traite comme presentes) et ajoute le meme env au step de normalisation si besoin.
         run: npx @tauri-apps/cli@^2 build --target universal-apple-darwin --bundles dmg
 
       - name: Normaliser artefacts, .tar.gz & SHA256 — macOS
@@ -191,7 +191,7 @@ jobs:
             tar -czf "$out/Monority.Companion_${v}_macos-universal.tar.gz" -C "$(dirname "$app_dir")" "$(basename "$app_dir")"
           fi
 
-          (cd "$out" && shasum -a 256 *.dmg *.tar.gz > SHA256SUMS-macos.txt)
+          (cd "$out" && shasum -a 256 Monority.Companion_* > SHA256SUMS-macos.txt)
 
       - name: Build Tauri — Linux (.AppImage + .deb)
         if: matrix.os_label == 'linux'
@@ -219,7 +219,7 @@ jobs:
             tar -czf "$out/Monority.Companion_${v}_linux-amd64.tar.gz" -C src-tauri/target/release universal-desktop-companion
           fi
 
-          (cd "$out" && sha256sum *.AppImage *.deb *.tar.gz > SHA256SUMS-linux.txt)
+          (cd "$out" && sha256sum Monority.Companion_* > SHA256SUMS-linux.txt)
 
       - name: Upload des artefacts (${{ matrix.os_label }})
         uses: actions/upload-artifact@v4
@@ -231,6 +231,8 @@ jobs:
     name: Publier GitHub Release & latest.json
     needs: build
     runs-on: ubuntu-latest
+    env:
+      HUB_TOKEN: ${{ secrets.HUB_DISPATCH_TOKEN }}
     steps:
       - name: Résoudre version
         id: meta
@@ -279,8 +281,6 @@ jobs:
 
       - name: Déclencher la synchronisation du Hub central (optionnel)
         if: env.HUB_TOKEN != ''
-        env:
-          HUB_TOKEN: ${{ secrets.HUB_DISPATCH_TOKEN }}
         run: |
           curl -fsSL -X POST \
             -H "Accept: application/vnd.github+json" \
