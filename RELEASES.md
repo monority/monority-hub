@@ -1,5 +1,39 @@
-# Journal des versions — Monority
+# Journal des versions — Monority — Applications & Outils
 
-Ce fichier est régénéré automatiquement par `node scripts/sync.mjs` (via `.github/workflows/sync-apps.yml`) à partir des releases et tags GitHub de chaque dépôt listé dans [`apps.json`](./apps.json).
+## Monomori (`monority/monomori`)
 
-> Lance le workflow **Synchroniser les applications et releases** dans l’onglet **Actions** de GitHub (ou exécute `node scripts/sync.mjs` en local) pour importer l’historique complet des versions.
+## Monomori Companion (`monority/monomori-companion`)
+
+## @monority/ui (`monority/ui`)
+
+## Monority Font (`monority/font`)
+
+## Gym Empire (`monority/gym-empire`)
+
+## SkillSwap (`monority/skillswap`)
+
+## Ortium (`monority/ortium`)
+
+## HORLOGÉ (`monority/frontend-horloges-react`)
+
+## commit-quality-check (`monority/commit-quality-check`)
+
+### [`v3.2.2`](https://github.com/monority/commit-quality-check/releases/tag/v3.2.2) — Tag v3.2.2 (2026-12-01)
+
+Tag Git détecté automatiquement.
+
+### [`v3.2.1`](https://github.com/monority/commit-quality-check/releases/tag/v3.2.1) — Tag v3.2.1 (2026-12-01)
+
+Tag Git détecté automatiquement.
+
+### [`v3.2.0`](https://github.com/monority/commit-quality-check/releases/tag/v3.2.0) — Tag v3.2.0 (2026-12-01)
+
+Tag Git détecté automatiquement.
+
+### [`v3.1.15`](https://github.com/monority/commit-quality-check/releases/tag/v3.1.15) — Tag v3.1.15 (2026-12-01)
+
+Tag Git détecté automatiquement.
+
+### [`v3.1.14`](https://github.com/monority/commit-quality-check/releases/tag/v3.1.14) — Tag v3.1.14 (2026-12-01)
+
+Tag Git détecté automatiquement.
