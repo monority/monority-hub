@@ -6,8 +6,8 @@ Dépôt central de l'écosystème Monority (Ronan Chenu · monority.dev) : liste
 
 | Application | Présentation | Dernière version | Doc | Licence |
 | --- | --- | --- | --- | --- |
-| **[Monomori](https://github.com/monority/monomori)** | Application de gestion de collections et d'inventaires (vues multiples, champs personnalisés, scan code-barres, import CSV et sauvegardes ZIP). | [`—`](https://github.com/monority/monomori/releases) | [docs/monomori.md](./docs/monomori.md) | [—](./licenses/monomori-LICENSE.txt) |
-| **[Monomori Companion](https://github.com/monority/monomori-companion)** | Compagnon local pour charger et explorer ses sauvegardes ZIP Monomori en toute confidentialité. | [`—`](https://github.com/monority/monomori-companion/releases) | [docs/monomori-companion.md](./docs/monomori-companion.md) | [—](./licenses/monomori-companion-LICENSE.txt) |
+| **[Monority Companion](https://github.com/monority/monority-companion)** | Application desktop Tauri v2 (Rust + React/Vite) multi-OS : Windows (.exe portable, NSIS, MSI), macOS (universal .dmg) et Linux (.AppImage, .deb). | [`—`](https://github.com/monority/monority-companion/releases) | [docs/monority-companion.md](./docs/monority-companion.md) | [—](./licenses/monority-companion-LICENSE.txt) |
+| **[Monority Memory (monomory)](https://github.com/monority/monority-memory)** | Serveur Node.js 22+ avec node:sqlite intégré, CLI npm (monomory), serveur MCP et image Docker multi-arch (amd64/arm64). | [`—`](https://github.com/monority/monority-memory/releases) | [docs/monority-memory.md](./docs/monority-memory.md) | [—](./licenses/monority-memory-LICENSE.txt) |
 | **[@monority/ui](https://github.com/monority/ui)** | Bibliothèque de plus de 130 composants React 19 & TypeScript, sobre, accessible et durable. | [`—`](https://github.com/monority/ui/releases) | [docs/monority-ui.md](./docs/monority-ui.md) | [—](./licenses/monority-ui-LICENSE.txt) |
 | **[Monority Font](https://github.com/monority/font)** | Police de caractères variable conçue sur mesure pour les interfaces de l'écosystème Monority. | [`—`](https://github.com/monority/font/releases) | [docs/monority-font.md](./docs/monority-font.md) | [—](./licenses/monority-font-LICENSE.txt) |
 | **[Gym Empire](https://github.com/monority/gym-empire)** | PWA mobile de suivi d'entraînements de musculation : séries, RPE, estimation 1RM et splits PPL/UL. | [`—`](https://github.com/monority/gym-empire/releases) | [docs/gym-empire.md](./docs/gym-empire.md) | [LICENSE](./licenses/gym-empire-LICENSE.txt) |
@@ -18,17 +18,17 @@ Dépôt central de l'écosystème Monority (Ronan Chenu · monority.dev) : liste
 
 ## Présentation rapide
 
-### Monomori
+### Monority Companion
 
-Application de gestion de collections et d'inventaires (vues multiples, champs personnalisés, scan code-barres, import CSV et sauvegardes ZIP).
+Application desktop Tauri v2 (Rust + React/Vite) multi-OS : Windows (.exe portable, NSIS, MSI), macOS (universal .dmg) et Linux (.AppImage, .deb).
 
-- [Dépôt GitHub](https://github.com/monority/monomori) · [Releases (—)](https://github.com/monority/monomori/releases) · [Site / Démo](https://monomori.app) · [Documentation](./docs/monomori.md) · [Licence —](./licenses/monomori-LICENSE.txt)
+- [Dépôt GitHub](https://github.com/monority/monority-companion) · [Releases (—)](https://github.com/monority/monority-companion/releases) · [Site / Démo](https://monority.dev) · [Documentation](./docs/monority-companion.md) · [Licence —](./licenses/monority-companion-LICENSE.txt)
 
-### Monomori Companion
+### Monority Memory (monomory)
 
-Compagnon local pour charger et explorer ses sauvegardes ZIP Monomori en toute confidentialité.
+Serveur Node.js 22+ avec node:sqlite intégré, CLI npm (monomory), serveur MCP et image Docker multi-arch (amd64/arm64).
 
-- [Dépôt GitHub](https://github.com/monority/monomori-companion) · [Releases (—)](https://github.com/monority/monomori-companion/releases) · [Site / Démo](https://monomori.app) · [Documentation](./docs/monomori-companion.md) · [Licence —](./licenses/monomori-companion-LICENSE.txt)
+- [Dépôt GitHub](https://github.com/monority/monority-memory) · [Releases (—)](https://github.com/monority/monority-memory/releases) · [Site / Démo](https://monority.dev) · [Documentation](./docs/monority-memory.md) · [Licence —](./licenses/monority-memory-LICENSE.txt)
 
 ### @monority/ui
 

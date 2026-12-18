@@ -1,8 +1,8 @@
 # Journal des versions — Monority — Applications & Outils
 
-## Monomori (`monority/monomori`)
+## Monority Companion (`monority/monority-companion`)
 
-## Monomori Companion (`monority/monomori-companion`)
+## Monority Memory (monomory) (`monority/monority-memory`)
 
 ## @monority/ui (`monority/ui`)
 
