@@ -1,0 +1,86 @@
+{
+  "title": "Monority — Applications & Outils",
+  "description": "Dépôt central de l'écosystème Monority (Ronan Chenu · monority.dev) : liste des applications, dernières releases synchronisées, docs de présentation et licences.",
+  "owner": "monority",
+  "website": "https://monority.dev",
+  "options": {
+    "autoDiscoverOwner": false,
+    "syncDocs": true,
+    "syncLicenses": true,
+    "generateReleasesLog": true
+  },
+  "apps": [
+    {
+      "slug": "monomori",
+      "name": "Monomori",
+      "repo": "monority/monomori",
+      "summary": "Application de gestion de collections et d'inventaires (vues multiples, champs personnalisés, scan code-barres, import CSV et sauvegardes ZIP).",
+      "homepage": "https://monomori.app",
+      "docPath": "README.md"
+    },
+    {
+      "slug": "monomori-companion",
+      "name": "Monomori Companion",
+      "repo": "monority/monomori-companion",
+      "summary": "Compagnon local pour charger et explorer ses sauvegardes ZIP Monomori en toute confidentialité.",
+      "homepage": "https://monomori.app",
+      "docPath": "README.md"
+    },
+    {
+      "slug": "monority-ui",
+      "name": "@monority/ui",
+      "repo": "monority/ui",
+      "summary": "Bibliothèque de plus de 130 composants React 19 & TypeScript, sobre, accessible et durable.",
+      "homepage": "https://ui.monority.dev",
+      "docPath": "README.md"
+    },
+    {
+      "slug": "monority-font",
+      "name": "Monority Font",
+      "repo": "monority/font",
+      "summary": "Police de caractères variable conçue sur mesure pour les interfaces de l'écosystème Monority.",
+      "homepage": "https://font.monority.dev",
+      "docPath": "README.md"
+    },
+    {
+      "slug": "gym-empire",
+      "name": "Gym Empire",
+      "repo": "monority/gym-empire",
+      "summary": "PWA mobile de suivi d'entraînements de musculation : séries, RPE, estimation 1RM et splits PPL/UL.",
+      "homepage": "https://monority.dev",
+      "docPath": "README.md"
+    },
+    {
+      "slug": "skillswap",
+      "name": "SkillSwap",
+      "repo": "monority/skillswap",
+      "summary": "Plateforme d'échange de compétences 1:1 entre développeurs et designers avec crédits de temps et appels vidéo.",
+      "homepage": "https://monority.dev",
+      "docPath": "README.md"
+    },
+    {
+      "slug": "ortium",
+      "name": "Ortium",
+      "repo": "monority/ortium",
+      "summary": "Application web de l'écosystème Monority axée sur la sobriété et la performance front-end.",
+      "homepage": "https://monority.dev",
+      "docPath": "README.md"
+    },
+    {
+      "slug": "horloge",
+      "name": "HORLOGÉ",
+      "repo": "monority/frontend-horloges-react",
+      "summary": "Application e-commerce d'horlogerie de luxe en React 19, TypeScript, Vite, Tailwind CSS 4, Framer Motion et Zustand.",
+      "homepage": "https://github.com/monority/frontend-horloges-react",
+      "docPath": "README.md"
+    },
+    {
+      "slug": "commit-quality-check",
+      "name": "commit-quality-check",
+      "repo": "monority/commit-quality-check",
+      "summary": "Outil CLI TypeScript et GitHub Action de contrôle qualité automatique des commits Git.",
+      "homepage": "https://github.com/monority/commit-quality-check",
+      "docPath": "README.md"
+    }
+  ]
+}

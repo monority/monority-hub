@@ -1,0 +1,6 @@
+{
+  "name": "DepotHub",
+  "description": "Registre centralisé d'applications : présentation rapide, synchronisation automatique des releases GitHub, documentation Markdown et gestion des licences.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

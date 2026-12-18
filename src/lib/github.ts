@@ -1,0 +1,413 @@
+import type { AppRelease, ReleaseAsset } from '../types';
+
+const GITHUB_API_BASE = 'https://api.github.com';
+const REPO_SLUG_REGEX = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+export interface GitHubImportResult {
+  repoSlug: string;
+  name: string;
+  description: string;
+  homepage?: string;
+  stars: number;
+  language?: string;
+  topics: string[];
+  defaultBranch: string;
+  latestVersion: string;
+  releases: AppRelease[];
+  readmeMarkdown?: string;
+  licenseSpdx?: string;
+  licenseText?: string;
+  licenseUrl?: string;
+  pushedAt?: string;
+}
+
+export interface GitHubSyncResult {
+  repoSlug: string;
+  stars: number;
+  defaultBranch: string;
+  latestVersion?: string;
+  releases: AppRelease[];
+  readmeMarkdown?: string;
+  licenseSpdx?: string;
+  licenseText?: string;
+  licenseUrl?: string;
+  syncedAt: string;
+}
+
+export function parseGitHubRepo(input: string): string | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+
+  let candidate = trimmed
+    .replace(/^https?:\/\/(www\.)?github\.com\//i, '')
+    .replace(/^github\.com\//i, '')
+    .replace(/\.git$/i, '')
+    .replace(/^\/+|\/+$/g, '');
+
+  const parts = candidate.split('/').filter(Boolean);
+  if (parts.length < 2) return null;
+
+  candidate = `${parts[0]}/${parts[1]}`;
+  return REPO_SLUG_REGEX.test(candidate) ? candidate : null;
+}
+
+export function decodeBase64Utf8(base64Content: string): string {
+  try {
+    const clean = base64Content.replace(/\s+/g, '');
+    const binary = atob(clean);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  } catch {
+    return '';
+  }
+}
+
+export function normalizeVersion(version?: string): string {
+  if (!version) return '';
+  return version.trim().replace(/^v/i, '').toLowerCase();
+}
+
+export function isRemoteVersionNewer(currentVersion: string, remoteVersion?: string): boolean {
+  if (!remoteVersion) return false;
+  const cur = normalizeVersion(currentVersion);
+  const rem = normalizeVersion(remoteVersion);
+  if (!rem) return false;
+  if (!cur) return true;
+  if (cur === rem) return false;
+
+  const curParts = cur.split(/[-+]/)[0].split('.').map((n) => Number.parseInt(n, 10));
+  const remParts = rem.split(/[-+]/)[0].split('.').map((n) => Number.parseInt(n, 10));
+
+  if (curParts.every((n) => !Number.isNaN(n)) && remParts.every((n) => !Number.isNaN(n))) {
+    const maxLen = Math.max(curParts.length, remParts.length);
+    for (let i = 0; i < maxLen; i += 1) {
+      const a = curParts[i] ?? 0;
+      const b = remParts[i] ?? 0;
+      if (b > a) return true;
+      if (b < a) return false;
+    }
+  }
+
+  return cur !== rem;
+}
+
+async function fetchGitHubJson<T>(path: string): Promise<{ data: T | null; status: number; error?: string }> {
+  try {
+    const response = await fetch(`${GITHUB_API_BASE}${path}`, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+      },
+    });
+
+    if (response.status === 404) {
+      return { data: null, status: 404, error: 'Dépôt introuvable ou privé sur GitHub.' };
+    }
+
+    if (response.status === 403) {
+      const remaining = response.headers.get('x-ratelimit-remaining');
+      if (remaining === '0') {
+        return {
+          data: null,
+          status: 403,
+          error: 'Limite de requêtes publiques GitHub atteinte (60/heure). Réessaie dans quelques minutes.',
+        };
+      }
+      return { data: null, status: 403, error: 'Accès refusé par GitHub (dépôt privé ou protégé).' };
+    }
+
+    if (!response.ok) {
+      return { data: null, status: response.status, error: `Erreur GitHub (${response.status}).` };
+    }
+
+    const data = (await response.json()) as T;
+    return { data, status: response.status };
+  } catch {
+    return { data: null, status: 0, error: 'Impossible de joindre api.github.com. Vérifie la connexion réseau.' };
+  }
+}
+
+interface RawGitHubRepo {
+  name: string;
+  full_name: string;
+  description: string | null;
+  homepage: string | null;
+  stargazers_count: number;
+  language: string | null;
+  topics?: string[];
+  default_branch: string;
+  pushed_at?: string;
+  license?: { spdx_id?: string; name?: string } | null;
+}
+
+interface RawGitHubRelease {
+  id: number;
+  tag_name: string;
+  name: string | null;
+  published_at: string | null;
+  created_at: string;
+  body: string | null;
+  prerelease: boolean;
+  draft: boolean;
+  html_url: string;
+  assets?: Array<{
+    name: string;
+    size: number;
+    browser_download_url: string;
+    download_count?: number;
+  }>;
+}
+
+interface RawGitHubTag {
+  name: string;
+  commit?: { sha?: string };
+}
+
+interface RawGitHubContent {
+  content?: string;
+  encoding?: string;
+  html_url?: string;
+  license?: { spdx_id?: string; name?: string };
+}
+
+function mapReleases(rawReleases: RawGitHubRelease[]): AppRelease[] {
+  return rawReleases
+    .filter((rel) => !rel.draft)
+    .map((rel) => {
+      const assets: ReleaseAsset[] = (rel.assets ?? []).map((asset) => ({
+        name: asset.name,
+        size: asset.size,
+        downloadUrl: asset.browser_download_url,
+        downloadCount: asset.download_count,
+      }));
+      return {
+        id: `gh-${rel.id}`,
+        tag: rel.tag_name,
+        title: rel.name?.trim() || rel.tag_name,
+        publishedAt: rel.published_at || rel.created_at,
+        body: rel.body?.trim() || 'Aucune note de version publiée sur GitHub.',
+        prerelease: Boolean(rel.prerelease),
+        htmlUrl: rel.html_url,
+        assets,
+      };
+    });
+}
+
+async function fetchReleasesOrTags(repoSlug: string): Promise<AppRelease[]> {
+  const releasesRes = await fetchGitHubJson<RawGitHubRelease[]>(
+    `/repos/${repoSlug}/releases?per_page=8`
+  );
+  if (releasesRes.data && releasesRes.data.length > 0) {
+    return mapReleases(releasesRes.data);
+  }
+
+  const tagsRes = await fetchGitHubJson<RawGitHubTag[]>(`/repos/${repoSlug}/tags?per_page=6`);
+  if (tagsRes.data && tagsRes.data.length > 0) {
+    return tagsRes.data.map((tag, index) => ({
+      id: `tag-${tag.name}-${index}`,
+      tag: tag.name,
+      title: `Tag ${tag.name}`,
+      publishedAt: new Date().toISOString(),
+      body: tag.commit?.sha
+        ? `Tag Git synchronisé depuis GitHub (commit \`${tag.commit.sha.slice(0, 7)}\`).`
+        : 'Tag Git synchronisé depuis GitHub.',
+      prerelease: /alpha|beta|rc/i.test(tag.name),
+      htmlUrl: `https://github.com/${repoSlug}/releases/tag/${encodeURIComponent(tag.name)}`,
+      assets: [],
+    }));
+  }
+
+  return [];
+}
+
+export async function fetchGitHubReadme(repoSlug: string): Promise<{ markdown?: string; error?: string }> {
+  const res = await fetchGitHubJson<RawGitHubContent>(`/repos/${repoSlug}/readme`);
+  if (res.error) return { error: res.error };
+  if (!res.data?.content) return { error: 'Aucun fichier README trouvé dans ce dépôt.' };
+  return { markdown: decodeBase64Utf8(res.data.content) };
+}
+
+export async function fetchGitHubLicense(
+  repoSlug: string
+): Promise<{ spdx?: string; text?: string; url?: string; error?: string }> {
+  const res = await fetchGitHubJson<RawGitHubContent>(`/repos/${repoSlug}/license`);
+  if (res.error) return { error: res.error };
+  if (!res.data?.content) return { error: 'Aucun fichier LICENSE trouvé dans ce dépôt.' };
+  const spdx =
+    res.data.license?.spdx_id && res.data.license.spdx_id !== 'NOASSERTION'
+      ? res.data.license.spdx_id
+      : undefined;
+  return {
+    spdx,
+    text: decodeBase64Utf8(res.data.content),
+    url: res.data.html_url,
+  };
+}
+
+export async function fetchGitHubRepoBundle(repoInput: string): Promise<{ data?: GitHubImportResult; error?: string }> {
+  const repoSlug = parseGitHubRepo(repoInput);
+  if (!repoSlug) {
+    return { error: 'Format invalide. Utilise "utilisateur/depot" ou une URL GitHub complète.' };
+  }
+
+  const repoRes = await fetchGitHubJson<RawGitHubRepo>(`/repos/${repoSlug}`);
+  if (repoRes.error || !repoRes.data) {
+    return { error: repoRes.error || 'Impossible de charger les informations du dépôt.' };
+  }
+
+  const [releases, readmeRes, licenseRes] = await Promise.all([
+    fetchReleasesOrTags(repoSlug),
+    fetchGitHubReadme(repoSlug),
+    fetchGitHubLicense(repoSlug),
+  ]);
+
+  const latestStable = releases.find((r) => !r.prerelease) ?? releases[0];
+  const rawSpdx =
+    licenseRes.spdx ||
+    (repoRes.data.license?.spdx_id && repoRes.data.license.spdx_id !== 'NOASSERTION'
+      ? repoRes.data.license.spdx_id
+      : 'Custom');
+
+  return {
+    data: {
+      repoSlug: repoRes.data.full_name,
+      name: repoRes.data.name,
+      description: repoRes.data.description?.trim() || `Dépôt GitHub ${repoRes.data.full_name}.`,
+      homepage: repoRes.data.homepage?.trim() || undefined,
+      stars: repoRes.data.stargazers_count,
+      language: repoRes.data.language || undefined,
+      topics: (repoRes.data.topics ?? []).slice(0, 5),
+      defaultBranch: repoRes.data.default_branch,
+      latestVersion: latestStable?.tag || '0.1.0',
+      releases,
+      readmeMarkdown: readmeRes.markdown,
+      licenseSpdx: rawSpdx,
+      licenseText: licenseRes.text,
+      licenseUrl: licenseRes.url,
+      pushedAt: repoRes.data.pushed_at,
+    },
+  };
+}
+
+export async function pullGitHubUpdates(
+  repoInput: string,
+  options?: { includeDocsAndLicense?: boolean }
+): Promise<{ data?: GitHubSyncResult; error?: string }> {
+  const repoSlug = parseGitHubRepo(repoInput);
+  if (!repoSlug) {
+    return { error: 'Identifiant GitHub invalide.' };
+  }
+
+  const repoRes = await fetchGitHubJson<RawGitHubRepo>(`/repos/${repoSlug}`);
+  if (repoRes.error || !repoRes.data) {
+    return { error: repoRes.error || 'Échec de la synchronisation GitHub.' };
+  }
+
+  const releases = await fetchReleasesOrTags(repoSlug);
+  const latestStable = releases.find((r) => !r.prerelease) ?? releases[0];
+
+  let readmeMarkdown: string | undefined;
+  let licenseSpdx: string | undefined;
+  let licenseText: string | undefined;
+  let licenseUrl: string | undefined;
+
+  if (options?.includeDocsAndLicense) {
+    const [readmeRes, licenseRes] = await Promise.all([
+      fetchGitHubReadme(repoSlug),
+      fetchGitHubLicense(repoSlug),
+    ]);
+    readmeMarkdown = readmeRes.markdown;
+    licenseSpdx = licenseRes.spdx;
+    licenseText = licenseRes.text;
+    licenseUrl = licenseRes.url;
+  }
+
+  return {
+    data: {
+      repoSlug: repoRes.data.full_name,
+      stars: repoRes.data.stargazers_count,
+      defaultBranch: repoRes.data.default_branch,
+      latestVersion: latestStable?.tag,
+      releases,
+      readmeMarkdown,
+      licenseSpdx,
+      licenseText,
+      licenseUrl,
+      syncedAt: new Date().toISOString(),
+    },
+  };
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 o';
+  const units = ['o', 'Ko', 'Mo', 'Go'];
+  const idx = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  const value = bytes / 1024 ** idx;
+  return `${value >= 10 || idx === 0 ? Math.round(value) : value.toFixed(1)} ${units[idx]}`;
+}
+
+export function formatRelativeDate(isoDate?: string): string {
+  if (!isoDate) return 'Jamais';
+  const date = new Date(isoDate);
+  if (Number.isNaN(date.getTime())) return 'Date inconnue';
+  return new Intl.DateTimeFormat('fr-FR', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(date);
+}
+
+export interface DiscoveredRepo {
+  name: string;
+  fullName: string;
+  description: string;
+  homepage?: string;
+  licenseSpdx: string;
+  pushedAt?: string;
+  stars: number;
+}
+
+export async function fetchUserPublicRepos(
+  username: string
+): Promise<{ repos?: DiscoveredRepo[]; error?: string }> {
+  const cleanUser = username.trim().replace(/^@/, '').replace(/^https?:\/\/(www\.)?github\.com\//i, '').split('/')[0];
+  if (!cleanUser || !/^[A-Za-z0-9-]+$/.test(cleanUser)) {
+    return { error: 'Nom d’utilisateur GitHub invalide.' };
+  }
+
+  const res = await fetchGitHubJson<
+    Array<{
+      name: string;
+      full_name: string;
+      description: string | null;
+      homepage: string | null;
+      fork: boolean;
+      archived: boolean;
+      stargazers_count: number;
+      pushed_at?: string;
+      license?: { spdx_id?: string } | null;
+    }>
+  >(`/users/${cleanUser}/repos?per_page=100&sort=updated`);
+
+  if (res.error || !res.data) {
+    return { error: res.error || `Impossible de lister les dépôts de @${cleanUser}.` };
+  }
+
+  const repos: DiscoveredRepo[] = res.data
+    .filter((r) => !r.fork && !r.archived)
+    .map((r) => ({
+      name: r.name,
+      fullName: r.full_name,
+      description: r.description?.trim() || `Dépôt ${r.full_name}`,
+      homepage: r.homepage?.trim() || undefined,
+      licenseSpdx:
+        r.license?.spdx_id && r.license.spdx_id !== 'NOASSERTION' ? r.license.spdx_id : 'MIT',
+      pushedAt: r.pushed_at,
+      stars: r.stargazers_count,
+    }));
+
+  return { repos };
+}
+

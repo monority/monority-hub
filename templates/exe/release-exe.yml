@@ -1,0 +1,54 @@
+name: Build et publier le .exe Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Numéro de version (ex: v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Installer Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Installer les dépendances du projet
+        run: npm ci
+
+      - name: Construire l’application web
+        run: npm run build
+
+      - name: Installer Electron et electron-builder (temporaire CI)
+        run: npm install --no-save electron electron-builder
+
+      - name: Générer les exécutables Windows (.exe installateur + portable)
+        run: |
+          npx electron-builder --win nsis portable --publish never \
+            -c.directories.output=release \
+            -c.files="dist/**/*" \
+            -c.files="electron/**/*" \
+            -c.files="package.json"
+
+      - name: Publier la GitHub Release avec les fichiers .exe
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.version || github.ref_name }}
+          name: Release ${{ inputs.version || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            release/*.exe

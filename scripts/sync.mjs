@@ -1,0 +1,238 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+const API_BASE = 'https://api.github.com';
+const TOKEN = process.env.GITHUB_TOKEN || '';
+
+const headers = {
+  Accept: 'application/vnd.github+json',
+  'User-Agent': 'monority-hub-sync',
+  ...(TOKEN ? { Authorization: `Bearer ${TOKEN}` } : {}),
+};
+
+async function ghJson(endpoint) {
+  const res = await fetch(`${API_BASE}${endpoint}`, { headers });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw new Error(`GitHub API ${res.status} sur ${endpoint}`);
+  }
+  return res.json();
+}
+
+function decodeBase64(b64) {
+  return Buffer.from(b64.replace(/\s+/g, ''), 'base64').toString('utf8');
+}
+
+function esc(str) {
+  return String(str || '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
+}
+
+function slugify(input) {
+  return (
+    String(input || 'app')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'app'
+  );
+}
+
+async function fetchAppState(app) {
+  const repoData = await ghJson(`/repos/${app.repo}`);
+  if (!repoData) {
+    console.warn(`[skip] Dépôt introuvable ou privé sans token : ${app.repo}`);
+    return {
+      ...app,
+      latestVersion: '—',
+      releaseUrl: `https://github.com/${app.repo}/releases`,
+      licenseSpdx: '—',
+      releases: [],
+    };
+  }
+
+  let releases = (await ghJson(`/repos/${app.repo}/releases?per_page=5`)) || [];
+  releases = releases.filter((r) => !r.draft);
+
+  if (releases.length === 0) {
+    const tags = (await ghJson(`/repos/${app.repo}/tags?per_page=5`)) || [];
+    releases = tags.map((t) => ({
+      tag_name: t.name,
+      name: `Tag ${t.name}`,
+      published_at: repoData.pushed_at,
+      body: 'Tag Git détecté automatiquement.',
+      html_url: `https://github.com/${app.repo}/releases/tag/${encodeURIComponent(t.name)}`,
+      assets: [],
+    }));
+  }
+
+  const latest = releases.find((r) => !r.prerelease) || releases[0];
+  const exeAsset = (latest?.assets || []).find((a) => /\.exe$/i.test(a.name || ''));
+  let docContent = null;
+  let licenseContent = null;
+  let licenseSpdx =
+    repoData.license?.spdx_id && repoData.license.spdx_id !== 'NOASSERTION'
+      ? repoData.license.spdx_id
+      : 'LICENSE';
+
+  if (app.syncDocs) {
+    const docEndpoint =
+      app.docPath && app.docPath !== 'README.md'
+        ? `/repos/${app.repo}/contents/${app.docPath}`
+        : `/repos/${app.repo}/readme`;
+    const docData = await ghJson(docEndpoint);
+    if (docData?.content) {
+      docContent = decodeBase64(docData.content);
+    }
+  }
+
+  if (app.syncLicenses) {
+    const licData = await ghJson(`/repos/${app.repo}/license`);
+    if (licData?.content) {
+      licenseContent = decodeBase64(licData.content);
+      if (licData.license?.spdx_id && licData.license.spdx_id !== 'NOASSERTION') {
+        licenseSpdx = licData.license.spdx_id;
+      }
+    }
+  }
+
+  return {
+    ...app,
+    summary: app.summary || repoData.description || '',
+    homepage: app.homepage || repoData.homepage || '',
+    latestVersion: latest?.tag_name || '—',
+    releaseUrl: latest?.html_url || `https://github.com/${app.repo}/releases`,
+    exeDownloadUrl: exeAsset?.browser_download_url || '',
+    licenseSpdx,
+    docContent,
+    licenseContent,
+    releases,
+  };
+}
+
+async function discoverPublicRepos(owner, existingApps) {
+  const repos = (await ghJson(`/users/${owner}/repos?per_page=100&sort=updated`)) || [];
+  const known = new Set(existingApps.map((a) => a.repo.toLowerCase()));
+  const discovered = [];
+  for (const r of repos) {
+    if (r.fork || r.archived) continue;
+    if (known.has(r.full_name.toLowerCase())) continue;
+    discovered.push({
+      slug: slugify(r.name),
+      name: r.name,
+      repo: r.full_name,
+      summary: r.description || '',
+      homepage: r.homepage || '',
+      docPath: 'README.md',
+    });
+  }
+  return discovered;
+}
+
+async function main() {
+  const raw = await fs.readFile(path.resolve('apps.json'), 'utf8');
+  const manifest = JSON.parse(raw);
+  const opts = manifest.options || {};
+  const syncDocs = opts.syncDocs !== false;
+  const syncLicenses = opts.syncLicenses !== false;
+  const generateReleasesLog = opts.generateReleasesLog !== false;
+
+  if (syncDocs) await fs.mkdir(path.resolve('docs'), { recursive: true });
+  if (syncLicenses) await fs.mkdir(path.resolve('licenses'), { recursive: true });
+
+  let appList = Array.isArray(manifest.apps) ? [...manifest.apps] : [];
+  if (opts.autoDiscoverOwner && manifest.owner) {
+    const extra = await discoverPublicRepos(manifest.owner, appList);
+    appList = [...appList, ...extra];
+  }
+
+  const results = [];
+  for (const app of appList) {
+    console.log(`Synchronisation de ${app.repo}...`);
+    const state = await fetchAppState({ ...app, syncDocs, syncLicenses });
+    results.push(state);
+
+    if (syncDocs && state.docContent) {
+      await fs.writeFile(path.resolve('docs', `${app.slug}.md`), state.docContent, 'utf8');
+    }
+    if (syncLicenses && state.licenseContent) {
+      await fs.writeFile(
+        path.resolve('licenses', `${app.slug}-LICENSE.txt`),
+        state.licenseContent,
+        'utf8'
+      );
+    }
+  }
+
+  const readme = [
+    `# ${manifest.title || 'Monority — Applications & Outils'}`,
+    '',
+    manifest.description || '',
+    '',
+    '## Applications',
+    '',
+  ];
+
+  const headersRow = ['Application', 'Présentation', 'Dernière version'];
+  const sepRow = ['---', '---', '---'];
+  if (syncDocs) {
+    headersRow.push('Doc');
+    sepRow.push('---');
+  }
+  if (syncLicenses) {
+    headersRow.push('Licence');
+    sepRow.push('---');
+  }
+  readme.push(`| ${headersRow.join(' | ')} |`, `| ${sepRow.join(' | ')} |`);
+
+  for (const app of results) {
+    const versionCell = app.exeDownloadUrl
+      ? `[\`${esc(app.latestVersion)}\`](${app.releaseUrl}) · [.exe](${app.exeDownloadUrl})`
+      : `[\`${esc(app.latestVersion)}\`](${app.releaseUrl})`;
+    const cols = [
+      `**[${esc(app.name)}](https://github.com/${app.repo})**`,
+      esc(app.summary || '—'),
+      versionCell,
+    ];
+    if (syncDocs) cols.push(`[docs/${app.slug}.md](./docs/${app.slug}.md)`);
+    if (syncLicenses) cols.push(`[${esc(app.licenseSpdx)}](./licenses/${app.slug}-LICENSE.txt)`);
+    readme.push(`| ${cols.join(' | ')} |`);
+  }
+
+  readme.push('', '## Présentation rapide', '');
+  for (const app of results) {
+    readme.push(`### ${app.name}`, '', app.summary || '—', '');
+    const links = [
+      `[Dépôt GitHub](https://github.com/${app.repo})`,
+      `[Releases (${app.latestVersion})](${app.releaseUrl})`,
+    ];
+    if (app.exeDownloadUrl) links.push(`[Télécharger .exe](${app.exeDownloadUrl})`);
+    if (app.homepage) links.push(`[Site / Démo](${app.homepage})`);
+    if (syncDocs) links.push(`[Documentation](./docs/${app.slug}.md)`);
+    if (syncLicenses) links.push(`[Licence ${app.licenseSpdx}](./licenses/${app.slug}-LICENSE.txt)`);
+    readme.push(`- ${links.join(' · ')}`, '');
+  }
+
+  await fs.writeFile(path.resolve('README.md'), readme.join('\n'), 'utf8');
+
+  if (generateReleasesLog) {
+    const log = [`# Journal des versions — ${manifest.title || 'Monority'}`, ''];
+    for (const app of results) {
+      log.push(`## ${app.name} (\`${app.repo}\`)`, '');
+      for (const rel of (app.releases || []).slice(0, 5)) {
+        const date = rel.published_at ? rel.published_at.slice(0, 10) : '—';
+        log.push(
+          `### [\`${rel.tag_name}\`](${rel.html_url}) — ${rel.name || rel.tag_name} (${date})`,
+          ''
+        );
+        log.push((rel.body || 'Aucune note de version.').trim().split('\n').slice(0, 12).join('\n'), '');
+      }
+    }
+    await fs.writeFile(path.resolve('RELEASES.md'), log.join('\n'), 'utf8');
+  }
+
+  console.log(`Terminé : ${results.length} application(s) synchronisée(s).`);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
