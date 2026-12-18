@@ -8,7 +8,7 @@ Dépôt central de l'écosystème Monority (Ronan Chenu · monority.dev) : liste
 | --- | --- | --- | --- | --- |
 | **[Monority Companion](https://github.com/monority/monority-companion-releases)** | Application desktop Tauri v2 (Rust + React/Vite) multi-OS : Windows (.exe portable, NSIS, MSI), macOS (universal .dmg + .tar.gz) et Linux (.AppImage, .deb, .tar.gz). | [`—`](https://github.com/monority/monority-companion-releases/releases) | [docs/monority-companion.md](./docs/monority-companion.md) | [LICENSE](./licenses/monority-companion-LICENSE.txt) |
 | **[Monority Memory (monomory)](https://github.com/monority/monority-memory-releases)** | Serveur Node.js 22+ avec node:sqlite intégré, CLI npm (monomory), serveur MCP, tarball npm (.tgz) et image Docker multi-arch (amd64/arm64). | [`—`](https://github.com/monority/monority-memory-releases/releases) | [docs/monority-memory.md](./docs/monority-memory.md) | [LICENSE](./licenses/monority-memory-LICENSE.txt) |
-| **[@monority/ui](https://github.com/monority/lib-monority-react)** | Bibliothèque de plus de 130 composants React 19 & TypeScript, sobre, accessible et durable. | [`v1.2.0-beta.6`](https://github.com/monority/lib-monority-react/releases/tag/v1.2.0-beta.6) | [docs/monority-ui.md](./docs/monority-ui.md) | [LICENSE](./licenses/monority-ui-LICENSE.txt) |
+| **[@monority/ui](https://github.com/monority/lib-monority-react)** | Bibliothèque de plus de 130 composants React 19 & TypeScript, sobre, accessible et durable. | [`—`](https://github.com/monority/lib-monority-react/releases) | [docs/monority-ui.md](./docs/monority-ui.md) | [—](./licenses/monority-ui-LICENSE.txt) |
 | **[Monority Font](https://github.com/monority/monority-font)** | Police de caractères variable conçue sur mesure pour les interfaces de l'écosystème Monority. | [`v1.0.0-beta.3`](https://github.com/monority/monority-font/releases/tag/v1.0.0-beta.3) | [docs/monority-font.md](./docs/monority-font.md) | [LICENSE](./licenses/monority-font-LICENSE.txt) |
 | **[Gym Empire](https://github.com/monority/gym-empire)** | PWA mobile de suivi d'entraînements de musculation : séries, RPE, estimation 1RM et splits PPL/UL. | [`—`](https://github.com/monority/gym-empire/releases) | [docs/gym-empire.md](./docs/gym-empire.md) | [LICENSE](./licenses/gym-empire-LICENSE.txt) |
 | **[SkillSwap](https://github.com/monority/fullstack-skyllswap-react)** | Plateforme d'échange de compétences 1:1 entre développeurs et designers avec crédits de temps et appels vidéo. | [`—`](https://github.com/monority/fullstack-skyllswap-react/releases) | [docs/skillswap.md](./docs/skillswap.md) | [LICENSE](./licenses/skillswap-LICENSE.txt) |
@@ -34,7 +34,7 @@ Serveur Node.js 22+ avec node:sqlite intégré, CLI npm (monomory), serveur MCP,
 
 Bibliothèque de plus de 130 composants React 19 & TypeScript, sobre, accessible et durable.
 
-- [Dépôt GitHub](https://github.com/monority/lib-monority-react) · [Releases (v1.2.0-beta.6)](https://github.com/monority/lib-monority-react/releases/tag/v1.2.0-beta.6) · [Site / Démo](https://ui.monority.dev) · [Documentation](./docs/monority-ui.md) · [Licence LICENSE](./licenses/monority-ui-LICENSE.txt)
+- [Dépôt GitHub](https://github.com/monority/lib-monority-react) · [Releases (—)](https://github.com/monority/lib-monority-react/releases) · [Site / Démo](https://ui.monority.dev) · [Documentation](./docs/monority-ui.md) · [Licence —](./licenses/monority-ui-LICENSE.txt)
 
 ### Monority Font
 
