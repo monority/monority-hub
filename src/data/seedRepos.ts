@@ -19,52 +19,59 @@ const mitLicense = getLicenseDefinition('MIT')!.buildText(2026, 'Ronan Chenu (Mo
 
 export const SEED_REPOS: RepoEntry[] = [
   {
-    id: 'monomori',
-    slug: 'monomori',
-    name: 'Monomori',
-    repo: 'monority/monomori',
+    id: 'monority-companion',
+    slug: 'monority-companion',
+    name: 'Monority Companion',
+    repo: 'monority/monority-companion',
     summary:
-      'Application de gestion de collections et d’inventaires (vues multiples, champs personnalisés, scan code-barres, import CSV et sauvegardes ZIP).',
-    homepage: 'https://monomori.app',
-    latestVersion: 'latest',
-    releaseUrl: 'https://github.com/monority/monomori/releases',
+      'Application desktop Tauri v2 (Rust + React/Vite) multi-OS : Windows (.exe portable, NSIS, MSI), macOS (universal .dmg) et Linux (.AppImage, .deb).',
+    homepage: 'https://monority.dev',
+    latestVersion: 'v1.0.0',
+    releaseUrl: 'https://github.com/monority/monority-companion/releases',
     licenseSpdx: 'MIT',
     licenseText: mitLicense,
     docPath: 'README.md',
-    docMarkdown: `# Monomori (物守り)
+    docMarkdown: `# Monority Companion (\`monority-companion\`)
 
-Application de gestion de collections et d’inventaires conçue pour organiser aussi bien quelques pièces que plusieurs milliers d’objets sur plusieurs catégories.
+Application desktop **Tauri v2** (Rust + React/Vite) de l’écosystème Monority, accompagnée de son launcher CLI.
 
-## Liens
+## Plateformes supportées
 
-- **Site officiel** : [monomori.app](https://monomori.app)
-- **Dépôt GitHub** : [github.com/monority/monomori](https://github.com/monority/monomori)
-- **Releases & exécutables (\`.exe\`)** : [github.com/monority/monomori/releases](https://github.com/monority/monomori/releases)
+- **Windows (x64)** : \`.exe\` portable (\`Monority.Companion_<v>_x64-portable.exe\`), setup NSIS et \`.msi\`.
+- **macOS (Universal)** : \`Monority.Companion_<v>_universal.dmg\`.
+- **Linux (amd64)** : \`Monority.Companion_<v>_amd64.AppImage\` et \`.deb\`.
 `,
     releases: [],
   },
   {
-    id: 'monomori-companion',
-    slug: 'monomori-companion',
-    name: 'Monomori Companion',
-    repo: 'monority/monomori-companion',
+    id: 'monority-memory',
+    slug: 'monority-memory',
+    name: 'Monority Memory (monomory)',
+    repo: 'monority/monority-memory',
     summary:
-      'Compagnon local pour charger et explorer ses sauvegardes ZIP Monomori en toute confidentialité.',
-    homepage: 'https://monomori.app',
-    latestVersion: 'latest',
-    releaseUrl: 'https://github.com/monority/monomori-companion/releases',
+      'Serveur Node.js 22+ avec node:sqlite intégré, CLI npm (monomory), serveur MCP et image Docker multi-arch (amd64/arm64).',
+    homepage: 'https://monority.dev',
+    latestVersion: 'v0.2.3',
+    releaseUrl: 'https://github.com/monority/monority-memory/releases',
     licenseSpdx: 'MIT',
     licenseText: mitLicense,
     docPath: 'README.md',
-    docMarkdown: `# Monomori Companion
+    docMarkdown: `# Monority Memory (\`monority-memory\` / \`monomory\`)
 
-Compagnon local (web & bureau) permettant d’ouvrir, parcourir et gérer ses archives ZIP de sauvegarde **Monomori** sans rien envoyer sur un serveur externe.
+Serveur **Node.js 22+**, CLI npm (\`monomory\`), serveur **MCP** et image **Docker multi-arch** (\`amd64\` / \`arm64\`) avec \`node:sqlite\` intégré.
 
-## Liens
+## Installation rapide (Windows / macOS / Linux)
 
-- **Application** : [monomori.app](https://monomori.app)
-- **Dépôt GitHub** : [github.com/monority/monomori-companion](https://github.com/monority/monomori-companion)
-- **Releases & exécutables (\`.exe\`)** : [github.com/monority/monomori-companion/releases](https://github.com/monority/monomori-companion/releases)
+\`\`\`bash
+npm install -g monomory
+monomory
+\`\`\`
+
+Ou via Docker :
+
+\`\`\`bash
+docker run -d -p 3300:3300 -v monomory-data:/data ghcr.io/monority/monomory:latest
+\`\`\`
 `,
     releases: [],
   },

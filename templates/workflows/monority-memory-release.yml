@@ -1,0 +1,138 @@
+name: Release Monority Memory (npm + Docker multi-arch)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version à publier (sans le "v", ex: 0.2.3)'
+        required: true
+        default: '0.2.3'
+      publish_npm:
+        description: 'Publier aussi sur npmjs.com (nécessite NPM_TOKEN)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  npm-package:
+    name: Build dist & tarball npm (monomory)
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Résoudre la version
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VER="${{ inputs.version }}"
+          else
+            VER="${GITHUB_REF_NAME#v}"
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VER}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Installer les dépendances
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Vérification TypeScript & build complet (frontend + CLI)
+        run: |
+          npm run lint
+          npm run build:dist
+
+      - name: Smoke-test CLI (sans autostart ni auto-setup)
+        env:
+          MONOMORY_NO_AUTOSTART: '1'
+          MONOMORY_NO_AUTO_SETUP: '1'
+        run: node dist/cli/monomory.mjs --help
+
+      - name: Créer le tarball npm & SHA-256
+        run: |
+          mkdir -p release-assets
+          npm pack --pack-destination release-assets
+          (cd release-assets && sha256sum *.tgz > SHA256SUMS-monomory.txt)
+
+      - name: Publier la Release GitHub
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Monority Memory (monomory) ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            release-assets/*.tgz
+            release-assets/SHA256SUMS-monomory.txt
+
+      - name: Publier sur npm (optionnel si NPM_TOKEN configuré)
+        if: env.NODE_AUTH_TOKEN != '' && (github.event_name == 'push' || inputs.publish_npm)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public
+
+  docker-multiarch:
+    name: Image Docker multi-arch (amd64 + arm64)
+    needs: npm-package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Connexion à GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Connexion à Docker Hub (optionnel)
+        if: secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != ''
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build & push linux/amd64 + linux/arm64
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/monority/monomory:${{ needs.npm-package.outputs.version }}
+            ghcr.io/monority/monomory:latest
+            ${{ secrets.DOCKERHUB_USERNAME != '' && format('{0}/monomory:{1}', secrets.DOCKERHUB_USERNAME, needs.npm-package.outputs.version) || '' }}
+            ${{ secrets.DOCKERHUB_USERNAME != '' && format('{0}/monomory:latest', secrets.DOCKERHUB_USERNAME) || '' }}
+
+  notify-hub:
+    name: Synchroniser le Hub central
+    needs: [npm-package, docker-multiarch]
+    if: always() && needs.npm-package.result == 'success' && secrets.HUB_DISPATCH_TOKEN != ''
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          HUB_TOKEN: ${{ secrets.HUB_DISPATCH_TOKEN }}
+        run: |
+          curl -fsSL -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${HUB_TOKEN}" \
+            https://api.github.com/repos/monority/monority-hub/dispatches \
+            -d '{"event_type":"app-released","client_payload":{"app":"monority-memory","tag":"${{ needs.npm-package.outputs.tag }}"}}'

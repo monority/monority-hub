@@ -11,19 +11,19 @@
   },
   "apps": [
     {
-      "slug": "monomori",
-      "name": "Monomori",
-      "repo": "monority/monomori",
-      "summary": "Application de gestion de collections et d'inventaires (vues multiples, champs personnalisés, scan code-barres, import CSV et sauvegardes ZIP).",
-      "homepage": "https://monomori.app",
+      "slug": "monority-companion",
+      "name": "Monority Companion",
+      "repo": "monority/monority-companion",
+      "summary": "Application desktop Tauri v2 (Rust + React/Vite) multi-OS : Windows (.exe portable, NSIS, MSI), macOS (universal .dmg) et Linux (.AppImage, .deb).",
+      "homepage": "https://monority.dev",
       "docPath": "README.md"
     },
     {
-      "slug": "monomori-companion",
-      "name": "Monomori Companion",
-      "repo": "monority/monomori-companion",
-      "summary": "Compagnon local pour charger et explorer ses sauvegardes ZIP Monomori en toute confidentialité.",
-      "homepage": "https://monomori.app",
+      "slug": "monority-memory",
+      "name": "Monority Memory (monomory)",
+      "repo": "monority/monority-memory",
+      "summary": "Serveur Node.js 22+ avec node:sqlite intégré, CLI npm (monomory), serveur MCP et image Docker multi-arch (amd64/arm64).",
+      "homepage": "https://monority.dev",
       "docPath": "README.md"
     },
     {

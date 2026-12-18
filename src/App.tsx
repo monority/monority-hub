@@ -32,8 +32,8 @@ import { getLicenseDefinition } from './lib/licenses';
 import { generateRepositoryFiles } from './lib/repoGenerator';
 import type { GeneratedRepoFile, HubRepoConfig, RepoEntry } from './types';
 
-const STORAGE_CONFIG_KEY = 'depothub_repo_cfg_v4';
-const STORAGE_REPOS_KEY = 'depothub_repo_list_v4';
+const STORAGE_CONFIG_KEY = 'depothub_repo_cfg_v5';
+const STORAGE_REPOS_KEY = 'depothub_repo_list_v5';
 const STORAGE_THEME_KEY = 'depothub_theme_v1';
 
 function loadConfig(): HubRepoConfig {

@@ -65,7 +65,14 @@ async function fetchAppState(app) {
   }
 
   const latest = releases.find((r) => !r.prerelease) || releases[0];
-  const exeAsset = (latest?.assets || []).find((a) => /\.exe$/i.test(a.name || ''));
+  const assets = latest?.assets || [];
+  const findAsset = (re) => assets.find((a) => re.test(a.name || ''))?.browser_download_url || '';
+  const downloads = {
+    windows: findAsset(/portable\.exe$/i) || findAsset(/setup\.exe$/i) || findAsset(/\.exe$/i) || findAsset(/\.msi$/i),
+    macos: findAsset(/universal\.dmg$/i) || findAsset(/\.dmg$/i) || findAsset(/macos.*\.tar\.gz$/i),
+    linux: findAsset(/\.AppImage$/i) || findAsset(/\.deb$/i) || findAsset(/linux.*\.tar\.gz$/i),
+    npm: findAsset(/\.tgz$/i),
+  };
   let docContent = null;
   let licenseContent = null;
   let licenseSpdx =
@@ -100,7 +107,7 @@ async function fetchAppState(app) {
     homepage: app.homepage || repoData.homepage || '',
     latestVersion: latest?.tag_name || '—',
     releaseUrl: latest?.html_url || `https://github.com/${app.repo}/releases`,
-    exeDownloadUrl: exeAsset?.browser_download_url || '',
+    downloads,
     licenseSpdx,
     docContent,
     licenseContent,
@@ -184,9 +191,15 @@ async function main() {
   readme.push(`| ${headersRow.join(' | ')} |`, `| ${sepRow.join(' | ')} |`);
 
   for (const app of results) {
-    const versionCell = app.exeDownloadUrl
-      ? `[\`${esc(app.latestVersion)}\`](${app.releaseUrl}) · [.exe](${app.exeDownloadUrl})`
-      : `[\`${esc(app.latestVersion)}\`](${app.releaseUrl})`;
+    const dlParts = [];
+    if (app.downloads?.windows) dlParts.push(`[Win](${app.downloads.windows})`);
+    if (app.downloads?.macos) dlParts.push(`[macOS](${app.downloads.macos})`);
+    if (app.downloads?.linux) dlParts.push(`[Linux](${app.downloads.linux})`);
+    if (app.downloads?.npm) dlParts.push(`[.tgz](${app.downloads.npm})`);
+    const versionCell =
+      dlParts.length > 0
+        ? `[\`${esc(app.latestVersion)}\`](${app.releaseUrl}) · ${dlParts.join(' / ')}`
+        : `[\`${esc(app.latestVersion)}\`](${app.releaseUrl})`;
     const cols = [
       `**[${esc(app.name)}](https://github.com/${app.repo})**`,
       esc(app.summary || '—'),
@@ -204,7 +217,10 @@ async function main() {
       `[Dépôt GitHub](https://github.com/${app.repo})`,
       `[Releases (${app.latestVersion})](${app.releaseUrl})`,
     ];
-    if (app.exeDownloadUrl) links.push(`[Télécharger .exe](${app.exeDownloadUrl})`);
+    if (app.downloads?.windows) links.push(`[Windows](${app.downloads.windows})`);
+    if (app.downloads?.macos) links.push(`[macOS](${app.downloads.macos})`);
+    if (app.downloads?.linux) links.push(`[Linux](${app.downloads.linux})`);
+    if (app.downloads?.npm) links.push(`[Tarball npm](${app.downloads.npm})`);
     if (app.homepage) links.push(`[Site / Démo](${app.homepage})`);
     if (syncDocs) links.push(`[Documentation](./docs/${app.slug}.md)`);
     if (syncLicenses) links.push(`[Licence ${app.licenseSpdx}](./licenses/${app.slug}-LICENSE.txt)`);

@@ -1,3 +1,7 @@
+import companionWorkflowRaw from '../../templates/workflows/monority-companion-release.yml?raw';
+import memoryWorkflowRaw from '../../templates/workflows/monority-memory-release.yml?raw';
+import guideBuildRaw from '../../templates/workflows/GUIDE-BUILD.md?raw';
+import syncScriptRaw from '../../scripts/sync.mjs?raw';
 import type { GeneratedRepoFile, HubRepoConfig, RepoEntry } from '../types';
 
 function escapeTableCell(value: string): string {
@@ -69,10 +73,25 @@ export function buildRootReadme(config: HubRepoConfig, entries: RepoEntry[]): st
         app.releaseUrl || (app.repo ? `https://github.com/${app.repo}/releases` : '#');
 
       const latestRel = app.releases.find((r) => !r.prerelease) ?? app.releases[0];
-      const exeAsset = latestRel?.assets.find((a) => /\.exe$/i.test(a.name));
-      const versionCell = exeAsset
-        ? `[\`${escapeTableCell(app.latestVersion || '—')}\`](${versionUrl}) · [.exe](${exeAsset.downloadUrl})`
-        : `[\`${escapeTableCell(app.latestVersion || '—')}\`](${versionUrl})`;
+      const assets = latestRel?.assets ?? [];
+      const findAsset = (re: RegExp) => assets.find((a) => re.test(a.name))?.downloadUrl;
+      const dlParts: string[] = [];
+      const winUrl =
+        findAsset(/portable\.exe$/i) ||
+        findAsset(/setup\.exe$/i) ||
+        findAsset(/\.exe$/i) ||
+        findAsset(/\.msi$/i);
+      const macUrl = findAsset(/universal\.dmg$/i) || findAsset(/\.dmg$/i);
+      const linuxUrl = findAsset(/\.AppImage$/i) || findAsset(/\.deb$/i);
+      const npmUrl = findAsset(/\.tgz$/i);
+      if (winUrl) dlParts.push(`[Win](${winUrl})`);
+      if (macUrl) dlParts.push(`[macOS](${macUrl})`);
+      if (linuxUrl) dlParts.push(`[Linux](${linuxUrl})`);
+      if (npmUrl) dlParts.push(`[.tgz](${npmUrl})`);
+      const versionCell =
+        dlParts.length > 0
+          ? `[\`${escapeTableCell(app.latestVersion || '—')}\`](${versionUrl}) · ${dlParts.join(' / ')}`
+          : `[\`${escapeTableCell(app.latestVersion || '—')}\`](${versionUrl})`;
 
       const row = [
         `**[${escapeTableCell(app.name)}](${repoUrl})**`,
@@ -462,7 +481,7 @@ export function generateRepositoryFiles(
     },
     {
       path: 'scripts/sync.mjs',
-      content: buildSyncScriptMjs(config),
+      content: syncScriptRaw,
       kind: 'javascript',
     },
   ];
@@ -501,124 +520,19 @@ export function generateRepositoryFiles(
 
   files.push(
     {
-      path: 'templates/exe/GUIDE-EXE.md',
+      path: 'templates/workflows/GUIDE-BUILD.md',
       kind: 'markdown',
-      content: `# Créer un \`.exe\` Windows simplement (Monomori & Companion)
-
-Ce kit transforme une application web (Vite / React / TypeScript) en **vrai fichier \`.exe\` Windows** (installateur + version portable sans installation), compilé automatiquement par GitHub sans rien installer de lourd sur ton PC.
-
-## Étapes dans le dépôt de Monomori (ou Companion)
-
-1. Copie \`templates/exe/electron-main.cjs\` dans ton dépôt sous \`electron/main.cjs\`.
-2. Copie \`templates/exe/release-exe.yml\` dans ton dépôt sous \`.github/workflows/release-exe.yml\`.
-3. Dans le \`package.json\` de l’application, ajoute cette ligne à la racine :
-   \`\`\`json
-   "main": "electron/main.cjs",
-   \`\`\`
-4. Dans \`vite.config.ts\`, vérifie que \`base: './'\` est bien présent.
-5. Pousse sur GitHub, puis va dans **Actions → Build et publier le .exe Windows → Run workflow** (ou pousse un tag \`v1.0.0\`).
-`,
+      content: guideBuildRaw,
     },
     {
-      path: 'templates/exe/electron-main.cjs',
-      kind: 'javascript',
-      content: `const { app, BrowserWindow, shell } = require('electron');
-const path = require('node:path');
-
-function createWindow() {
-  const win = new BrowserWindow({
-    width: 1200,
-    height: 820,
-    minWidth: 900,
-    minHeight: 600,
-    autoHideMenuBar: true,
-    webPreferences: {
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
-  });
-
-  win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
-
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      shell.openExternal(url);
-      return { action: 'deny' };
-    }
-    return { action: 'allow' };
-  });
-}
-
-app.whenReady().then(() => {
-  createWindow();
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
-  });
-});
-
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
-});
-`,
-    },
-    {
-      path: 'templates/exe/release-exe.yml',
+      path: 'templates/workflows/monority-companion-release.yml',
       kind: 'yaml',
-      content: `name: Build et publier le .exe Windows
-
-on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: 'Numéro de version (ex: v1.0.0)'
-        required: true
-        default: 'v1.0.0'
-  push:
-    tags:
-      - 'v*'
-
-permissions:
-  contents: write
-
-jobs:
-  build-windows-exe:
-    runs-on: windows-latest
-    steps:
-      - name: Récupérer le code
-        uses: actions/checkout@v4
-
-      - name: Installer Node.js 20
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-
-      - name: Installer les dépendances du projet
-        run: npm ci
-
-      - name: Construire l’application web
-        run: npm run build
-
-      - name: Installer Electron et electron-builder (temporaire CI)
-        run: npm install --no-save electron electron-builder
-
-      - name: Générer les exécutables Windows (.exe installateur + portable)
-        run: |
-          npx electron-builder --win nsis portable --publish never \\
-            -c.directories.output=release \\
-            -c.files="dist/**/*" \\
-            -c.files="electron/**/*" \\
-            -c.files="package.json"
-
-      - name: Publier la GitHub Release avec les fichiers .exe
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: \${{ inputs.version || github.ref_name }}
-          name: Release \${{ inputs.version || github.ref_name }}
-          generate_release_notes: true
-          files: |
-            release/*.exe
-`,
+      content: companionWorkflowRaw,
+    },
+    {
+      path: 'templates/workflows/monority-memory-release.yml',
+      kind: 'yaml',
+      content: memoryWorkflowRaw,
     }
   );
 

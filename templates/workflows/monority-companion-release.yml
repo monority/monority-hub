@@ -1,0 +1,289 @@
+name: Release Monority Companion (Windows / macOS / Linux)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version à publier (sans le "v", ex: 1.0.0)'
+        required: true
+        default: '1.0.0'
+      draft:
+        description: 'Publier en brouillon (draft) avant vérification'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: companion-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validation & tests
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Installer les dépendances système Linux
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev \
+            librsvg2-dev patchelf libgtk-3-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Installer les dépendances JS
+        run: bun install --frozen-lockfile
+
+      - name: Vérifier sprites, catalogue, fuzz & tests JS/TS
+        run: |
+          npm run sprite:verify
+          node scripts/generate-agent-catalog.ts --check
+          node scripts/detection-fuzz-corpus.ts --check
+          npm run check
+
+      - name: Construire le frontend desktop et lancer cargo test
+        run: |
+          npm run build:tauri
+          cargo test --manifest-path src-tauri/Cargo.toml
+
+  build:
+    name: Build (${{ matrix.os_label }})
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os_label: windows
+            runner: windows-latest
+          - os_label: macos
+            runner: macos-latest
+          - os_label: linux
+            runner: ubuntu-22.04
+
+    runs-on: ${{ matrix.runner }}
+    env:
+      UDC_LICENSE_PUBLIC_KEY_B64: ${{ secrets.UDC_LICENSE_PUBLIC_KEY_B64 }}
+      UDC_CHECKOUT_PRO_URL: ${{ secrets.UDC_CHECKOUT_PRO_URL }}
+      UDC_CHECKOUT_SUPPORTER_URL: ${{ secrets.UDC_CHECKOUT_SUPPORTER_URL }}
+      UDC_CHECKOUT_SUPPORTER_UPGRADE_URL: ${{ secrets.UDC_CHECKOUT_SUPPORTER_UPGRADE_URL }}
+      UDC_DONATION_URL: ${{ secrets.UDC_DONATION_URL }}
+      VITE_FEEDBACK_ENDPOINT: ${{ secrets.VITE_FEEDBACK_ENDPOINT }}
+      VITE_UPDATE_CHECK_URL: ${{ secrets.VITE_UPDATE_CHECK_URL || 'https://monority.dev/companion/latest.json' }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Résoudre la version cible
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VER="${{ inputs.version }}"
+          else
+            VER="${GITHUB_REF_NAME#v}"
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VER}" >> "$GITHUB_OUTPUT"
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Dépendances système Linux (WebKitGTK 4.1 / GTK3)
+        if: matrix.os_label == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev \
+            librsvg2-dev patchelf libgtk-3-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.os_label == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Installer les dépendances JS
+        run: bun install --frozen-lockfile
+
+      - name: Build frontend desktop
+        run: npm run build:tauri
+
+      - name: Build Tauri — Windows (NSIS + MSI + binaire portable)
+        if: matrix.os_label == 'windows'
+        run: npx @tauri-apps/cli@^2 build --bundles nsis,msi
+
+      - name: Normaliser artefacts & SHA256 — Windows
+        if: matrix.os_label == 'windows'
+        shell: pwsh
+        run: |
+          $v = "${{ steps.meta.outputs.version }}"
+          $out = "dist-release/windows"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+
+          Copy-Item "src-tauri/target/release/universal-desktop-companion.exe" "$out/Monority.Companion_${v}_x64-portable.exe"
+
+          $nsis = Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" | Select-Object -First 1
+          if (-not $nsis) { throw "Installateur NSIS introuvable" }
+          Copy-Item $nsis.FullName "$out/Monority.Companion_${v}_x64-setup.exe"
+
+          $msi = Get-ChildItem "src-tauri/target/release/bundle/msi/*.msi" | Select-Object -First 1
+          if (-not $msi) { throw "Installateur MSI introuvable" }
+          Copy-Item $msi.FullName "$out/Monority.Companion_${v}_x64_en-US.msi"
+
+          Push-Location $out
+          $lines = Get-ChildItem -File | Sort-Object Name | ForEach-Object {
+            $h = (Get-FileHash $_.Name -Algorithm SHA256).Hash.ToLower()
+            "$h  $($_.Name)"
+          }
+          Set-Content -Path "SHA256SUMS-windows.txt" -Value $lines -Encoding ascii
+          Pop-Location
+
+      - name: Build Tauri — macOS Universal (.dmg)
+        if: matrix.os_label == 'macos'
+        env:
+          CI: true
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: npx @tauri-apps/cli@^2 build --target universal-apple-darwin --bundles dmg
+
+      - name: Normaliser artefacts, .tar.gz & SHA256 — macOS
+        if: matrix.os_label == 'macos'
+        shell: bash
+        run: |
+          v="${{ steps.meta.outputs.version }}"
+          out="dist-release/macos"
+          mkdir -p "$out"
+
+          dmg=$(find src-tauri/target/universal-apple-darwin/release/bundle/dmg -maxdepth 1 -name '*.dmg' | head -n 1)
+          if [ -z "$dmg" ]; then echo "DMG introuvable"; exit 1; fi
+          cp "$dmg" "$out/Monority.Companion_${v}_universal.dmg"
+
+          app_dir=$(find src-tauri/target/universal-apple-darwin/release/bundle/macos -maxdepth 1 -name '*.app' | head -n 1)
+          if [ -n "$app_dir" ]; then
+            tar -czf "$out/Monority.Companion_${v}_macos-universal.tar.gz" -C "$(dirname "$app_dir")" "$(basename "$app_dir")"
+          fi
+
+          (cd "$out" && shasum -a 256 *.dmg *.tar.gz > SHA256SUMS-macos.txt)
+
+      - name: Build Tauri — Linux (.AppImage + .deb)
+        if: matrix.os_label == 'linux'
+        env:
+          NO_STRIP: true
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: npx @tauri-apps/cli@^2 build --bundles deb,appimage
+
+      - name: Normaliser artefacts, .tar.gz & SHA256 — Linux
+        if: matrix.os_label == 'linux'
+        shell: bash
+        run: |
+          v="${{ steps.meta.outputs.version }}"
+          out="dist-release/linux"
+          mkdir -p "$out"
+
+          appimage=$(find src-tauri/target/release/bundle/appimage -maxdepth 1 -name '*.AppImage' | head -n 1)
+          deb=$(find src-tauri/target/release/bundle/deb -maxdepth 1 -name '*.deb' | head -n 1)
+          if [ -z "$appimage" ] || [ -z "$deb" ]; then echo "Artefacts Linux introuvables"; exit 1; fi
+
+          cp "$appimage" "$out/Monority.Companion_${v}_amd64.AppImage"
+          cp "$deb" "$out/Monority.Companion_${v}_amd64.deb"
+
+          if [ -f src-tauri/target/release/universal-desktop-companion ]; then
+            tar -czf "$out/Monority.Companion_${v}_linux-amd64.tar.gz" -C src-tauri/target/release universal-desktop-companion
+          fi
+
+          (cd "$out" && sha256sum *.AppImage *.deb *.tar.gz > SHA256SUMS-linux.txt)
+
+      - name: Upload des artefacts (${{ matrix.os_label }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: companion-${{ matrix.os_label }}
+          path: dist-release/${{ matrix.os_label }}/*
+
+  publish:
+    name: Publier GitHub Release & latest.json
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Résoudre version
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VER="${{ inputs.version }}"
+            DRAFT="${{ inputs.draft }}"
+          else
+            VER="${GITHUB_REF_NAME#v}"
+            DRAFT="false"
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VER}" >> "$GITHUB_OUTPUT"
+          echo "draft=${DRAFT}" >> "$GITHUB_OUTPUT"
+
+      - name: Télécharger tous les artefacts OS
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Générer latest.json (compatible CSP monority.dev)
+        run: |
+          NOW=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          WIN_SHA=$(awk '/-portable\.exe$/ {print $1}' release-assets/SHA256SUMS-windows.txt | head -n 1)
+          cat <<EOF > release-assets/latest.json
+          {
+            "version": "${{ steps.meta.outputs.version }}",
+            "downloadUrl": "https://monority.dev/companion/download",
+            "sha256": "${WIN_SHA}",
+            "notesFr": "Monority Companion v${{ steps.meta.outputs.version }} disponible pour Windows, macOS (Universal) et Linux.",
+            "notesEn": "Monority Companion v${{ steps.meta.outputs.version }} available for Windows, macOS (Universal), and Linux.",
+            "publishedAt": "${NOW}"
+          }
+          EOF
+
+      - name: Publier la Release GitHub
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Monority Companion ${{ steps.meta.outputs.tag }}
+          draft: ${{ steps.meta.outputs.draft == 'true' }}
+          generate_release_notes: true
+          files: |
+            release-assets/*
+
+      - name: Déclencher la synchronisation du Hub central (optionnel)
+        if: env.HUB_TOKEN != ''
+        env:
+          HUB_TOKEN: ${{ secrets.HUB_DISPATCH_TOKEN }}
+        run: |
+          curl -fsSL -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${HUB_TOKEN}" \
+            https://api.github.com/repos/monority/monority-hub/dispatches \
+            -d '{"event_type":"app-released","client_payload":{"app":"monority-companion","tag":"${{ steps.meta.outputs.tag }}"}}'
