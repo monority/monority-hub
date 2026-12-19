@@ -6,7 +6,7 @@ Dépôt central de l'écosystème Monority (Ronan Chenu · monority.dev) : liste
 
 | Application | Présentation | Dernière version | Doc | Licence |
 | --- | --- | --- | --- | --- |
-| **[Monority Companion](https://github.com/monority/monority-companion-releases)** | Application desktop Tauri v2 (Rust + React/Vite) multi-OS : Windows (.exe portable, NSIS, MSI), macOS (universal .dmg + .tar.gz) et Linux (.AppImage, .deb, .tar.gz). | [`v1.0.0`](https://github.com/monority/monority-companion-releases/releases/tag/v1.0.0) · [Win](https://github.com/monority/monority-companion-releases/releases/download/v1.0.0/Monority.Companion_1.0.0_x64-portable.exe) | [docs/monority-companion.md](./docs/monority-companion.md) | [LICENSE](./licenses/monority-companion-LICENSE.txt) |
+| **[Monority Companion](https://github.com/monority/monority-companion-releases)** | Application desktop Tauri v2 (Rust + React/Vite) multi-OS : Windows (.exe portable, NSIS, MSI), macOS (universal .dmg + .tar.gz) et Linux (.AppImage, .deb, .tar.gz). | [`—`](https://github.com/monority/monority-companion-releases/releases) | [docs/monority-companion.md](./docs/monority-companion.md) | [—](./licenses/monority-companion-LICENSE.txt) |
 | **[Monority Memory (monomory)](https://github.com/monority/monority-memory-releases)** | Serveur Node.js 22+ avec node:sqlite intégré, CLI npm (monomory), serveur MCP, tarball npm (.tgz) et image Docker multi-arch (amd64/arm64). | [`v0.2.6`](https://github.com/monority/monority-memory-releases/releases/tag/v0.2.6) · [.tgz](https://github.com/monority/monority-memory-releases/releases/download/v0.2.6/monomory-0.2.6.tgz) | [docs/monority-memory.md](./docs/monority-memory.md) | [LICENSE](./licenses/monority-memory-LICENSE.txt) |
 | **[@monority/ui](https://github.com/monority/lib-monority-react)** | Bibliothèque de plus de 130 composants React 19 & TypeScript, sobre, accessible et durable. | [`—`](https://github.com/monority/lib-monority-react/releases) | [docs/monority-ui.md](./docs/monority-ui.md) | [—](./licenses/monority-ui-LICENSE.txt) |
 | **[Monority Font](https://github.com/monority/monority-font)** | Police de caractères variable conçue sur mesure pour les interfaces de l'écosystème Monority. | [`v1.0.0-beta.3`](https://github.com/monority/monority-font/releases/tag/v1.0.0-beta.3) | [docs/monority-font.md](./docs/monority-font.md) | [LICENSE](./licenses/monority-font-LICENSE.txt) |
@@ -22,7 +22,7 @@ Dépôt central de l'écosystème Monority (Ronan Chenu · monority.dev) : liste
 
 Application desktop Tauri v2 (Rust + React/Vite) multi-OS : Windows (.exe portable, NSIS, MSI), macOS (universal .dmg + .tar.gz) et Linux (.AppImage, .deb, .tar.gz).
 
-- [Dépôt GitHub](https://github.com/monority/monority-companion-releases) · [Releases (v1.0.0)](https://github.com/monority/monority-companion-releases/releases/tag/v1.0.0) · [Windows](https://github.com/monority/monority-companion-releases/releases/download/v1.0.0/Monority.Companion_1.0.0_x64-portable.exe) · [Site / Démo](https://monority.dev) · [Documentation](./docs/monority-companion.md) · [Licence LICENSE](./licenses/monority-companion-LICENSE.txt)
+- [Dépôt GitHub](https://github.com/monority/monority-companion-releases) · [Releases (—)](https://github.com/monority/monority-companion-releases/releases) · [Site / Démo](https://monority.dev) · [Documentation](./docs/monority-companion.md) · [Licence —](./licenses/monority-companion-LICENSE.txt)
 
 ### Monority Memory (monomory)
 
