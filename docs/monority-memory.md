@@ -1,16 +1,18 @@
 # monomory
 
-![Release](https://img.shields.io/badge/release-v0.2.16-09090b?style=flat-square)
+[![Release](https://img.shields.io/badge/release-v0.2.16-09090b?style=flat-square)](https://github.com/monority/monority-memory/releases)
+[![GitHub](https://img.shields.io/badge/github-monority%2Fmonority--memory-09090b?style=flat-square)](https://github.com/monority/monority-memory)
 ![Node](https://img.shields.io/badge/node-22.13%2B-09090b?style=flat-square)
-![npm](https://img.shields.io/badge/npm-monomory-09090b?style=flat-square)
+[![npm](https://img.shields.io/badge/npm-monomory-09090b?style=flat-square)](https://www.npmjs.com/package/monomory)
 ![Docker](https://img.shields.io/badge/docker-amd64%20%7C%20arm64-09090b?style=flat-square)
-![Design](https://img.shields.io/badge/design-ui.monority.dev-09090b?style=flat-square)
+[![Design](https://img.shields.io/badge/design-ui.monority.dev-09090b?style=flat-square)](https://ui.monority.dev/)
 
 **Local-first, offline, traceable project memory and MCP bridge for your AI coding tools.**
 
 `monomory` stores your project decisions, constraints, open questions, sources, and documents in a single local SQLite WAL database (`~/.monority/memory.sqlite`). Your AI tools read a compact, token-capped brief (~350 tokens instead of 15,000+) via MCP, and every AI proposal lands in a human review queue before becoming project truth.
 
 - **Website**: [mory.monority.dev](https://mory.monority.dev/)
+- **Source & Issues (GitHub)**: [github.com/monority/monority-memory](https://github.com/monority/monority-memory)
 - **Changelog**: [mory.monority.dev/#changelog](https://mory.monority.dev/#changelog)
 - **Design System**: [ui.monority.dev](https://ui.monority.dev/)
 
