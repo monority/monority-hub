@@ -1,0 +1,20 @@
+services:
+  monority-hub:
+    build: .
+    container_name: monority-hub
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HUB_DATA_DIR: /app/data
+      # Définis ton mot de passe maître ici ou via un fichier .env (sinon création à la 1re ouverture)
+      HUB_MASTER_PASSWORD: ${HUB_MASTER_PASSWORD:-}
+      # Clé dédiée optionnelle pour le chiffrement AES-256-GCM des secrets .env sur disque
+      HUB_VAULT_KEY: ${HUB_VAULT_KEY:-}
+    volumes:
+      - monority_hub_data:/app/data
+
+volumes:
+  monority_hub_data:

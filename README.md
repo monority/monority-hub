@@ -8,8 +8,8 @@ Dépôt central de l'écosystème Monority (Ronan Chenu · monority.dev) : liste
 | --- | --- | --- | --- | --- |
 | **[Monority Companion](https://github.com/monority/monority-companion-releases)** | Application desktop Tauri v2 (Rust + React/Vite) multi-OS : Windows (.exe portable, NSIS, MSI), macOS (universal .dmg + .tar.gz) et Linux (.AppImage, .deb, .tar.gz). | [`—`](https://github.com/monority/monority-companion-releases/releases) | [docs/monority-companion.md](./docs/monority-companion.md) | [—](./licenses/monority-companion-LICENSE.txt) |
 | **[Monority Memory (monomory)](https://github.com/monority/monority-memory-releases)** | Serveur Node.js 22+ avec node:sqlite intégré, CLI npm (monomory), serveur MCP, tarball npm (.tgz) et image Docker multi-arch (amd64/arm64). | [`v0.2.6`](https://github.com/monority/monority-memory-releases/releases/tag/v0.2.6) · [.tgz](https://github.com/monority/monority-memory-releases/releases/download/v0.2.6/monomory-0.2.6.tgz) | [docs/monority-memory.md](./docs/monority-memory.md) | [LICENSE](./licenses/monority-memory-LICENSE.txt) |
-| **[@monority/ui](https://github.com/monority/lib-monority-react)** | Bibliothèque de plus de 130 composants React 19 & TypeScript, sobre, accessible et durable. | [`—`](https://github.com/monority/lib-monority-react/releases) | [docs/monority-ui.md](./docs/monority-ui.md) | [—](./licenses/monority-ui-LICENSE.txt) |
-| **[Monority Font](https://github.com/monority/monority-font)** | Police de caractères variable conçue sur mesure pour les interfaces de l'écosystème Monority. | [`v1.0.0-beta.3`](https://github.com/monority/monority-font/releases/tag/v1.0.0-beta.3) | [docs/monority-font.md](./docs/monority-font.md) | [LICENSE](./licenses/monority-font-LICENSE.txt) |
+| **[@monority/ui](https://github.com/monority/lib-monority-react)** | Bibliothèque de 133 composants React 19 & TypeScript, 10 thèmes intégrés, sobre, accessible et sans conflit CSS. | [`—`](https://github.com/monority/lib-monority-react/releases) | [docs/monority-ui.md](./docs/monority-ui.md) | [MIT](./licenses/monority-ui-LICENSE.txt) |
+| **[Monority Font](https://github.com/monority/monority-font)** | Police de caractères variable (Monolithy) conçue sur mesure pour les interfaces de l'écosystème Monority. | [`v1.0.0-beta.3`](https://github.com/monority/monority-font/releases/tag/v1.0.0-beta.3) | [docs/monority-font.md](./docs/monority-font.md) | [SIL OFL 1.1](./licenses/monority-font-LICENSE.txt) |
 | **[Gym Empire](https://github.com/monority/gym-empire)** | PWA mobile de suivi d'entraînements de musculation : séries, RPE, estimation 1RM et splits PPL/UL. | [`—`](https://github.com/monority/gym-empire/releases) | [docs/gym-empire.md](./docs/gym-empire.md) | [LICENSE](./licenses/gym-empire-LICENSE.txt) |
 | **[SkillSwap](https://github.com/monority/fullstack-skyllswap-react)** | Plateforme d'échange de compétences 1:1 entre développeurs et designers avec crédits de temps et appels vidéo. | [`—`](https://github.com/monority/fullstack-skyllswap-react/releases) | [docs/skillswap.md](./docs/skillswap.md) | [LICENSE](./licenses/skillswap-LICENSE.txt) |
 | **[Ortium](https://github.com/monority/ortium)** | Application web de l'écosystème Monority axée sur la sobriété et la performance front-end. | [`—`](https://github.com/monority/ortium/releases) | [docs/ortium.md](./docs/ortium.md) | [LICENSE](./licenses/ortium-LICENSE.txt) |
@@ -28,19 +28,19 @@ Application desktop Tauri v2 (Rust + React/Vite) multi-OS : Windows (.exe portab
 
 Serveur Node.js 22+ avec node:sqlite intégré, CLI npm (monomory), serveur MCP, tarball npm (.tgz) et image Docker multi-arch (amd64/arm64).
 
-- [Dépôt GitHub](https://github.com/monority/monority-memory-releases) · [Releases (v0.2.6)](https://github.com/monority/monority-memory-releases/releases/tag/v0.2.6) · [Tarball npm](https://github.com/monority/monority-memory-releases/releases/download/v0.2.6/monomory-0.2.6.tgz) · [Site / Démo](https://monority.dev) · [Documentation](./docs/monority-memory.md) · [Licence LICENSE](./licenses/monority-memory-LICENSE.txt)
+- [Dépôt GitHub](https://github.com/monority/monority-memory-releases) · [Releases (v0.2.6)](https://github.com/monority/monority-memory-releases/releases/tag/v0.2.6) · [Tarball npm](https://github.com/monority/monority-memory-releases/releases/download/v0.2.6/monomory-0.2.6.tgz) · [Site / Démo](https://mory.monority.dev) · [Documentation](./docs/monority-memory.md) · [Licence LICENSE](./licenses/monority-memory-LICENSE.txt)
 
 ### @monority/ui
 
-Bibliothèque de plus de 130 composants React 19 & TypeScript, sobre, accessible et durable.
+Bibliothèque de 133 composants React 19 & TypeScript, 10 thèmes intégrés, sobre, accessible et sans conflit CSS.
 
-- [Dépôt GitHub](https://github.com/monority/lib-monority-react) · [Releases (—)](https://github.com/monority/lib-monority-react/releases) · [Site / Démo](https://ui.monority.dev) · [Documentation](./docs/monority-ui.md) · [Licence —](./licenses/monority-ui-LICENSE.txt)
+- [Dépôt GitHub](https://github.com/monority/lib-monority-react) · [Releases (—)](https://github.com/monority/lib-monority-react/releases) · [Site / Démo](https://ui.monority.dev) · [Documentation](./docs/monority-ui.md) · [Licence MIT](./licenses/monority-ui-LICENSE.txt)
 
 ### Monority Font
 
-Police de caractères variable conçue sur mesure pour les interfaces de l'écosystème Monority.
+Police de caractères variable (Monolithy) conçue sur mesure pour les interfaces de l'écosystème Monority.
 
-- [Dépôt GitHub](https://github.com/monority/monority-font) · [Releases (v1.0.0-beta.3)](https://github.com/monority/monority-font/releases/tag/v1.0.0-beta.3) · [Site / Démo](https://font.monority.dev) · [Documentation](./docs/monority-font.md) · [Licence LICENSE](./licenses/monority-font-LICENSE.txt)
+- [Dépôt GitHub](https://github.com/monority/monority-font) · [Releases (v1.0.0-beta.3)](https://github.com/monority/monority-font/releases/tag/v1.0.0-beta.3) · [Site / Démo](https://font.monority.dev) · [Documentation](./docs/monority-font.md) · [Licence SIL OFL 1.1](./licenses/monority-font-LICENSE.txt)
 
 ### Gym Empire
 

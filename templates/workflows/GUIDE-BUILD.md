@@ -19,6 +19,7 @@ Crée **un seul** PAT fine-grained GitHub (Settings → Developer settings → P
   - `monority/monority-hub`
   - `monority/monority-companion`
   - `monority/monority-memory`
+  - `monority/lib-monority-react` (si le dépôt source reste privé)
 - **Permissions → Repository permissions** :
   - **Contents : Read and write** (créer les releases, déclencher le Hub, lire les docs des dépôts privés) ;
   - **Metadata : Read-only** (automatique).
@@ -54,8 +55,10 @@ Crée **un seul** PAT fine-grained GitHub (Settings → Developer settings → P
    - `DOCKERHUB_USERNAME` + `DOCKERHUB_TOKEN` : pousse aussi sur Docker Hub (sinon image multi-arch sur `ghcr.io/monority/monomory` uniquement — pense à rendre le paquet GHCR public dans les réglages du paquet, sinon utilise Docker Hub).
 3. Déclenchement :
    - **Run workflow** (Actions) : renseigne `version` (doit correspondre à `package.json`) et `publish_npm` si tu veux publier sur npm ;
-   - ou `git tag v0.2.3 && git push --tags`.
+   - ou `git tag v0.2.6 && git push --tags`.
 4. Résultat : tarball npm `monomory-<v>.tgz` + `SHA256SUMS-monomory.txt` attachés à la Release GitHub de **`monority/monority-memory-releases`**, publication npm si `NPM_TOKEN` (et `publish_npm` en manuel), image Docker multi-arch `amd64 + arm64` sur GHCR (+ Docker Hub si configuré).
+
+> **Alternative locale (0 minute GitHub Actions)** : les scripts dans `templates/local-release/` (`release-companion.ps1` + `Dockerfile.linux-build` et `release-memory.ps1`) publient directement dans ces mêmes dépôts publics `*-releases` via `gh` et Docker Desktop.
 
 ## 3. Hub central (`monority-hub`, public)
 

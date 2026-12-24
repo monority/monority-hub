@@ -1,0 +1,545 @@
+import type {
+  DependencyCheck,
+  DepUpdateKind,
+  EnvScope,
+  EnvVarEntry,
+  HealthStatus,
+  ModItem,
+  RepoEntry,
+  ServiceEntry,
+  ServiceProbeStatus,
+  VulnerabilityInfo,
+  VulnSeverity,
+} from '../types';
+import { isRemoteVersionNewer } from './github';
+
+export function safeExternalUrl(rawUrl?: string): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function cleanSemverSpec(spec: string): string {
+  const trimmed = spec.trim();
+  const match = /(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/.exec(trimmed);
+  if (match) return match[1];
+  const shortMatch = /(\d+\.\d+)/.exec(trimmed);
+  if (shortMatch) return `${shortMatch[1]}.0`;
+  return trimmed.replace(/^[\^~>=<\s]+/, '');
+}
+
+export function classifySemverDiff(currentSpec: string, latestVersion?: string): DepUpdateKind {
+  if (!latestVersion) return 'unknown';
+  const curClean = cleanSemverSpec(currentSpec);
+  const latClean = cleanSemverSpec(latestVersion);
+  const curMatch = /^(\d+)\.(\d+)\.(\d+)/.exec(curClean);
+  const latMatch = /^(\d+)\.(\d+)\.(\d+)/.exec(latClean);
+  if (!curMatch || !latMatch) {
+    return curClean === latClean ? 'up_to_date' : 'unknown';
+  }
+  const [cMaj, cMin, cPat] = [Number(curMatch[1]), Number(curMatch[2]), Number(curMatch[3])];
+  const [lMaj, lMin, lPat] = [Number(latMatch[1]), Number(latMatch[2]), Number(latMatch[3])];
+  if (lMaj > cMaj) return 'major';
+  if (lMaj < cMaj) return 'up_to_date';
+  if (lMin > cMin) return 'minor';
+  if (lMin < cMin) return 'up_to_date';
+  if (lPat > cPat) return 'patch';
+  return 'up_to_date';
+}
+
+export function parsePackageJsonDeps(rawJson: string): {
+  name?: string;
+  version?: string;
+  deps: DependencyCheck[];
+  error?: string;
+} {
+  try {
+    const parsed = JSON.parse(rawJson) as {
+      name?: string;
+      version?: string;
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+
+    const deps: DependencyCheck[] = [];
+    for (const [name, spec] of Object.entries(parsed.dependencies ?? {})) {
+      if (typeof spec !== 'string') continue;
+      deps.push({
+        name,
+        ecosystem: 'npm',
+        section: 'dependencies',
+        currentSpec: spec,
+        currentClean: cleanSemverSpec(spec),
+        updateKind: 'unknown',
+      });
+    }
+    for (const [name, spec] of Object.entries(parsed.devDependencies ?? {})) {
+      if (typeof spec !== 'string') continue;
+      deps.push({
+        name,
+        ecosystem: 'npm',
+        section: 'devDependencies',
+        currentSpec: spec,
+        currentClean: cleanSemverSpec(spec),
+        updateKind: 'unknown',
+      });
+    }
+    return { name: parsed.name, version: parsed.version, deps };
+  } catch {
+    return { deps: [], error: 'JSON invalide : vérifie que le contenu est bien un package.json valide.' };
+  }
+}
+
+export async function fetchNpmLatestVersion(pkgName: string): Promise<string | null> {
+  if (!pkgName || pkgName.startsWith('workspace:') || pkgName.startsWith('file:')) return null;
+  try {
+    const encoded = encodeURIComponent(pkgName).replace(/%40/g, '@');
+    const res = await fetch(`https://registry.npmjs.org/${encoded}/latest`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { version?: string };
+    return data.version ? String(data.version) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function auditDependenciesAgainstNpm(
+  deps: DependencyCheck[],
+  onProgress?: (done: number, total: number) => void
+): Promise<DependencyCheck[]> {
+  const total = deps.length;
+  const results: DependencyCheck[] = new Array(total);
+  const concurrency = 6;
+  let cursor = 0;
+  let completed = 0;
+
+  async function worker() {
+    while (cursor < total) {
+      const idx = cursor;
+      cursor += 1;
+      const item = deps[idx];
+      const ecosystem = item.ecosystem ?? 'npm';
+      const skipRegistry =
+        ecosystem !== 'npm' ||
+        item.currentSpec.startsWith('workspace:') ||
+        item.currentSpec.startsWith('file:') ||
+        item.currentSpec.startsWith('git+') ||
+        item.currentSpec.startsWith('http');
+
+      const latest = skipRegistry ? null : await fetchNpmLatestVersion(item.name);
+      results[idx] = {
+        ...item,
+        ecosystem,
+        latestVersion: latest ?? item.latestVersion,
+        updateKind: latest ? classifySemverDiff(item.currentSpec, latest) : item.updateKind,
+        checkedAt: new Date().toISOString(),
+      };
+      completed += 1;
+      onProgress?.(completed, total);
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(concurrency, Math.max(1, total)) }, () => worker()));
+  return results;
+}
+
+function mapOsvSeverity(raw: {
+  database_specific?: { severity?: string };
+  severity?: Array<{ type?: string; score?: string }>;
+}): VulnSeverity {
+  const dbSev = raw.database_specific?.severity?.toUpperCase();
+  if (dbSev === 'CRITICAL') return 'critical';
+  if (dbSev === 'HIGH') return 'high';
+  if (dbSev === 'MODERATE' || dbSev === 'MEDIUM') return 'medium';
+  if (dbSev === 'LOW') return 'low';
+  return 'medium';
+}
+
+function extractFixedVersion(raw: {
+  affected?: Array<{
+    ranges?: Array<{ events?: Array<{ fixed?: string }> }>;
+  }>;
+}): string | undefined {
+  for (const aff of raw.affected ?? []) {
+    for (const range of aff.ranges ?? []) {
+      for (const evt of range.events ?? []) {
+        if (evt.fixed) return evt.fixed;
+      }
+    }
+  }
+  return undefined;
+}
+
+export async function auditVulnerabilitiesOsv(
+  deps: DependencyCheck[]
+): Promise<{ deps: DependencyCheck[]; vulnCount: number; error?: string }> {
+  const queryableIndices: number[] = [];
+  const queries: Array<{ package: { name: string; ecosystem: string }; version: string }> = [];
+
+  deps.forEach((dep, idx) => {
+    const clean = cleanSemverSpec(dep.currentClean || dep.currentSpec);
+    if (!/^\d+\.\d+\.\d+/.test(clean)) return;
+    queryableIndices.push(idx);
+    queries.push({
+      package: {
+        name: dep.name,
+        ecosystem: dep.ecosystem === 'crates.io' ? 'crates.io' : 'npm',
+      },
+      version: clean,
+    });
+  });
+
+  if (queries.length === 0) {
+    return { deps, vulnCount: 0 };
+  }
+
+  try {
+    const batchRes = await fetch('https://api.osv.dev/v1/querybatch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ queries }),
+    });
+
+    if (!batchRes.ok) {
+      return { deps, vulnCount: 0, error: `Erreur OSV.dev (${batchRes.status}).` };
+    }
+
+    const batchJson = (await batchRes.json()) as {
+      results?: Array<{ vulns?: Array<{ id: string; modified?: string }> }>;
+    };
+
+    const results = batchJson.results ?? [];
+    const uniqueIds = new Set<string>();
+    results.forEach((entry) => {
+      (entry.vulns ?? []).forEach((v) => uniqueIds.add(v.id));
+    });
+
+    const detailMap = new Map<string, VulnerabilityInfo>();
+    const idList = Array.from(uniqueIds).slice(0, 40);
+
+    await Promise.all(
+      idList.map(async (id) => {
+        try {
+          const r = await fetch(`https://api.osv.dev/v1/vulns/${encodeURIComponent(id)}`);
+          if (!r.ok) return;
+          const d = (await r.json()) as {
+            id: string;
+            summary?: string;
+            details?: string;
+            modified?: string;
+            database_specific?: { severity?: string };
+            severity?: Array<{ type?: string; score?: string }>;
+            affected?: Array<{ ranges?: Array<{ events?: Array<{ fixed?: string }> }> }>;
+          };
+          detailMap.set(id, {
+            id: d.id,
+            summary: d.summary?.trim() || d.details?.slice(0, 140).trim() || `Vulnérabilité ${d.id}`,
+            severity: mapOsvSeverity(d),
+            fixedVersion: extractFixedVersion(d),
+            url: `https://osv.dev/vulnerability/${encodeURIComponent(d.id)}`,
+            modified: d.modified,
+          });
+        } catch {
+          // fallback below
+        }
+      })
+    );
+
+    let vulnCount = 0;
+    const updated = deps.map((dep) => ({ ...dep, vulnerabilities: [] as VulnerabilityInfo[] }));
+
+    results.forEach((entry, qIdx) => {
+      const targetIdx = queryableIndices[qIdx];
+      const rawVulns = entry.vulns ?? [];
+      if (rawVulns.length === 0) return;
+
+      const mapped: VulnerabilityInfo[] = rawVulns.map((v) => {
+        const detailed = detailMap.get(v.id);
+        return (
+          detailed ?? {
+            id: v.id,
+            summary: `Avis de sécurité ${v.id}`,
+            severity: 'medium',
+            url: `https://osv.dev/vulnerability/${encodeURIComponent(v.id)}`,
+            modified: v.modified,
+          }
+        );
+      });
+      vulnCount += mapped.length;
+      updated[targetIdx] = {
+        ...updated[targetIdx],
+        vulnerabilities: mapped,
+        checkedAt: new Date().toISOString(),
+      };
+    });
+
+    return { deps: updated, vulnCount };
+  } catch {
+    return { deps, vulnCount: 0, error: 'Impossible de joindre api.osv.dev.' };
+  }
+}
+
+export async function probeServiceHttp(
+  rawUrl: string
+): Promise<{ status: ServiceProbeStatus; ms: number }> {
+  const safe = safeExternalUrl(rawUrl);
+  if (!safe) return { status: 'unreachable', ms: 0 };
+
+  const start = performance.now();
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 6500);
+
+  try {
+    const res = await fetch(safe, {
+      method: 'HEAD',
+      mode: 'cors',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    window.clearTimeout(timeout);
+    const ms = Math.round(performance.now() - start);
+    return { status: res.ok || res.status < 500 ? 'reachable' : 'unreachable', ms };
+  } catch {
+    // Retry in no-cors mode to distinguish CORS block from unreachable host
+    const fallbackController = new AbortController();
+    const fallbackTimeout = window.setTimeout(() => fallbackController.abort(), 5000);
+    try {
+      await fetch(safe, {
+        method: 'GET',
+        mode: 'no-cors',
+        cache: 'no-store',
+        signal: fallbackController.signal,
+      });
+      window.clearTimeout(fallbackTimeout);
+      window.clearTimeout(timeout);
+      return { status: 'opaque', ms: Math.round(performance.now() - start) };
+    } catch {
+      window.clearTimeout(fallbackTimeout);
+      window.clearTimeout(timeout);
+      return { status: 'unreachable', ms: Math.round(performance.now() - start) };
+    }
+  }
+}
+
+export function detectPortConflicts(services: ServiceEntry[]): Map<number, ServiceEntry[]> {
+  const byPort = new Map<number, ServiceEntry[]>();
+  for (const svc of services) {
+    if (!svc.port || svc.port <= 0) continue;
+    const list = byPort.get(svc.port) ?? [];
+    list.push(svc);
+    byPort.set(svc.port, list);
+  }
+  const conflicts = new Map<number, ServiceEntry[]>();
+  for (const [port, list] of byPort.entries()) {
+    if (list.length > 1) conflicts.set(port, list);
+  }
+  return conflicts;
+}
+
+export interface ParsedEnvLine {
+  key: string;
+  value: string;
+  comment?: string;
+}
+
+const SECRET_KEY_RE = /(TOKEN|SECRET|KEY|PASSWORD|PASS|PRIVATE|AUTH|DSN|WEBHOOK|COOKIE|CERT)/i;
+
+export function isLikelySecretKey(key: string): boolean {
+  return SECRET_KEY_RE.test(key);
+}
+
+export function parseEnvFileContent(raw: string): ParsedEnvLine[] {
+  const lines = raw.replace(/\r\n/g, '\n').split('\n');
+  const out: ParsedEnvLine[] = [];
+  let pendingComment = '';
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      pendingComment = '';
+      continue;
+    }
+    if (trimmed.startsWith('#')) {
+      pendingComment = trimmed.replace(/^#+\s*/, '');
+      continue;
+    }
+    const clean = trimmed.replace(/^export\s+/, '');
+    const eqIdx = clean.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = clean.slice(0, eqIdx).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+
+    let value = clean.slice(eqIdx + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+
+    out.push({
+      key,
+      value,
+      comment: pendingComment || undefined,
+    });
+    pendingComment = '';
+  }
+
+  return out;
+}
+
+export function mergeParsedEnvVars(
+  existing: EnvVarEntry[],
+  parsed: ParsedEnvLine[],
+  projectId: string,
+  scope: EnvScope,
+  fromTemplateOnly: boolean
+): EnvVarEntry[] {
+  const now = new Date().toISOString();
+  const next = [...existing];
+
+  for (const item of parsed) {
+    const matchIdx = next.findIndex(
+      (e) => e.projectId === projectId && e.scope === scope && e.key === item.key
+    );
+    const hasRealValue =
+      !fromTemplateOnly &&
+      item.value.length > 0 &&
+      !/^(your_|changeme|xxx|replace_me|<.*>|\.\.\.)$/i.test(item.value);
+
+    if (matchIdx >= 0) {
+      const prev = next[matchIdx];
+      next[matchIdx] = {
+        ...prev,
+        value: hasRealValue ? item.value : prev.value,
+        configured: hasRealValue ? true : prev.configured,
+        note: item.comment || prev.note,
+        updatedAt: now,
+      };
+    } else {
+      next.push({
+        id: `env-${projectId}-${scope}-${item.key}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        projectId,
+        key: item.key,
+        value: hasRealValue ? item.value : '',
+        scope,
+        required: true,
+        isSecret: isLikelySecretKey(item.key),
+        configured: hasRealValue,
+        note: item.comment,
+        updatedAt: now,
+      });
+    }
+  }
+
+  return next;
+}
+
+export function formatEnvExport(entries: EnvVarEntry[], includeSecrets: boolean): string {
+  const lines: string[] = [];
+  for (const entry of entries) {
+    if (entry.note) {
+      lines.push(`# ${entry.note}`);
+    }
+    const val = includeSecrets || !entry.isSecret ? entry.value : '';
+    const needsQuotes = /\s|#/.test(val);
+    lines.push(`${entry.key}=${needsQuotes ? `"${val}"` : val}`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+export function computeProjectHealth(
+  project: RepoEntry,
+  envVars: EnvVarEntry[]
+): {
+  status: HealthStatus;
+  reasons: string[];
+  majorDeps: number;
+  outdatedDeps: number;
+  vulnCount: number;
+  missingEnv: number;
+} {
+  const reasons: string[] = [];
+  const deps = project.dependencies ?? [];
+  const majorDeps = deps.filter((d) => d.updateKind === 'major').length;
+  const outdatedDeps = deps.filter(
+    (d) => d.updateKind === 'major' || d.updateKind === 'minor' || d.updateKind === 'patch'
+  ).length;
+  const vulnCount = deps.reduce((acc, d) => acc + (d.vulnerabilities?.length ?? 0), 0);
+  const projectEnv = envVars.filter((e) => e.projectId === project.id);
+  const missingEnv = projectEnv.filter((e) => e.required && !e.configured).length;
+
+  if (vulnCount > 0) {
+    reasons.push(`${vulnCount} vulnérabilité${vulnCount > 1 ? 's' : ''} CVE détectée${vulnCount > 1 ? 's' : ''}`);
+  }
+  if (missingEnv > 0) {
+    reasons.push(`${missingEnv} variable${missingEnv > 1 ? 's' : ''} .env manquante${missingEnv > 1 ? 's' : ''}`);
+  }
+  if (majorDeps > 0) {
+    reasons.push(`${majorDeps} MAJ majeure${majorDeps > 1 ? 's' : ''} de dépendance`);
+  } else if (outdatedDeps > 0) {
+    reasons.push(`${outdatedDeps} dépendance${outdatedDeps > 1 ? 's' : ''} à mettre à jour`);
+  }
+
+  if (
+    project.installedVersion &&
+    project.latestVersion &&
+    project.latestVersion !== '—' &&
+    isRemoteVersionNewer(project.installedVersion, project.latestVersion)
+  ) {
+    reasons.push(`Version locale ${project.installedVersion} < ${project.latestVersion}`);
+  }
+
+  if (project.syncError) {
+    reasons.push(project.syncError);
+  }
+
+  if (project.manualStatus) {
+    return { status: project.manualStatus, reasons, majorDeps, outdatedDeps, vulnCount, missingEnv };
+  }
+
+  if (vulnCount > 0 || missingEnv > 0 || majorDeps > 0 || project.syncError) {
+    return { status: 'attention', reasons, majorDeps, outdatedDeps, vulnCount, missingEnv };
+  }
+  if (
+    outdatedDeps > 0 ||
+    (project.installedVersion &&
+      project.latestVersion !== '—' &&
+      isRemoteVersionNewer(project.installedVersion, project.latestVersion))
+  ) {
+    return { status: 'update_available', reasons, majorDeps, outdatedDeps, vulnCount, missingEnv };
+  }
+  if (project.latestVersion && project.latestVersion !== '—') {
+    return { status: 'up_to_date', reasons, majorDeps, outdatedDeps, vulnCount, missingEnv };
+  }
+  return { status: 'unknown', reasons, majorDeps, outdatedDeps, vulnCount, missingEnv };
+}
+
+export function computeModStatus(mod: ModItem): HealthStatus {
+  if (!mod.enabled) return 'unknown';
+  if (!mod.latestVersion || mod.latestVersion === '—') return 'unknown';
+  if (isRemoteVersionNewer(mod.installedVersion, mod.latestVersion)) {
+    return 'update_available';
+  }
+  return 'up_to_date';
+}
+
+export function daysUntil(isoDate?: string): number | null {
+  if (!isoDate) return null;
+  const target = new Date(`${isoDate}T00:00:00`);
+  if (Number.isNaN(target.getTime())) return null;
+  const now = new Date();
+  now.setHours(0, 0, 0, 0);
+  return Math.round((target.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+}

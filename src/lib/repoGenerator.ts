@@ -1,6 +1,9 @@
 import companionWorkflowRaw from '../../templates/workflows/monority-companion-release.yml?raw';
 import memoryWorkflowRaw from '../../templates/workflows/monority-memory-release.yml?raw';
 import guideBuildRaw from '../../templates/workflows/GUIDE-BUILD.md?raw';
+import dockerfileLinuxRaw from '../../templates/local-release/Dockerfile.linux-build?raw';
+import releaseCompanionPs1Raw from '../../templates/local-release/release-companion.ps1?raw';
+import releaseMemoryPs1Raw from '../../templates/local-release/release-memory.ps1?raw';
 import syncScriptRaw from '../../scripts/sync.mjs?raw';
 import type { GeneratedRepoFile, HubRepoConfig, RepoEntry } from '../types';
 
@@ -28,6 +31,8 @@ export function buildAppsJson(config: HubRepoConfig, entries: RepoEntry[]): stri
       slug: entry.slug,
       name: entry.name,
       repo: entry.repo,
+      ...(entry.releaseRepo ? { releaseRepo: entry.releaseRepo } : {}),
+      ...(entry.npmPackage ? { npmPackage: entry.npmPackage } : {}),
       summary: entry.summary,
       ...(entry.homepage ? { homepage: entry.homepage } : {}),
       docPath: entry.docPath || 'README.md',
@@ -68,9 +73,10 @@ export function buildRootReadme(config: HubRepoConfig, entries: RepoEntry[]): st
     lines.push(`| ${sepCols.join(' | ')} |`);
 
     for (const app of entries) {
-      const repoUrl = app.repo ? `https://github.com/${app.repo}` : app.homepage || '#';
+      const publicRepo = app.releaseRepo || app.repo;
+      const repoUrl = publicRepo ? `https://github.com/${publicRepo}` : app.homepage || '#';
       const versionUrl =
-        app.releaseUrl || (app.repo ? `https://github.com/${app.repo}/releases` : '#');
+        app.releaseUrl || (publicRepo ? `https://github.com/${publicRepo}/releases` : '#');
 
       const latestRel = app.releases.find((r) => !r.prerelease) ?? app.releases[0];
       const assets = latestRel?.assets ?? [];
@@ -122,11 +128,12 @@ export function buildRootReadme(config: HubRepoConfig, entries: RepoEntry[]): st
       lines.push('');
       lines.push(app.summary || 'Description à compléter dans `apps.json`.');
       lines.push('');
+      const publicRepo = app.releaseRepo || app.repo;
       const metaLinks: string[] = [];
-      if (app.repo) {
-        metaLinks.push(`[Dépôt GitHub](https://github.com/${app.repo})`);
+      if (publicRepo) {
+        metaLinks.push(`[Dépôt GitHub](https://github.com/${publicRepo})`);
         metaLinks.push(
-          `[Releases (${app.latestVersion})](${app.releaseUrl || `https://github.com/${app.repo}/releases`})`
+          `[Releases (${app.latestVersion})](${app.releaseUrl || `https://github.com/${publicRepo}/releases`})`
         );
       }
       if (app.homepage) {
@@ -176,7 +183,8 @@ export function buildReleasesMarkdown(config: HubRepoConfig, entries: RepoEntry[
   }
 
   for (const app of entries) {
-    lines.push(`## ${app.name} (\`${app.repo || app.slug}\`)`);
+    const publicRepo = app.releaseRepo || app.repo;
+    lines.push(`## ${app.name} (\`${publicRepo || app.slug}\`)`);
     lines.push('');
     if (app.releases.length === 0) {
       lines.push(`- Dernière version déclarée : \`${app.latestVersion}\``);
@@ -241,10 +249,10 @@ jobs:
       - name: Checkout du dépôt central
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Pull releases, docs et licences
         env:
@@ -533,6 +541,21 @@ export function generateRepositoryFiles(
       path: 'templates/workflows/monority-memory-release.yml',
       kind: 'yaml',
       content: memoryWorkflowRaw,
+    },
+    {
+      path: 'templates/local-release/release-companion.ps1',
+      kind: 'text',
+      content: releaseCompanionPs1Raw,
+    },
+    {
+      path: 'templates/local-release/Dockerfile.linux-build',
+      kind: 'text',
+      content: dockerfileLinuxRaw,
+    },
+    {
+      path: 'templates/local-release/release-memory.ps1',
+      kind: 'text',
+      content: releaseMemoryPs1Raw,
     }
   );
 

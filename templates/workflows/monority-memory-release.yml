@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version à publier (sans le "v", ex: 0.2.3)'
+        description: 'Version à publier (sans le "v", ex: 0.2.6)'
         required: true
-        default: '0.2.3'
+        default: '0.2.6'
       publish_npm:
         description: 'Publier aussi sur npmjs.com (nécessite NPM_TOKEN)'
         type: boolean
@@ -97,7 +97,7 @@ jobs:
           body: |
             ## Monority Memory (monomory) ${{ steps.meta.outputs.tag }}
 
-            - Tarball npm : `monomory-<version>.tgz` + `SHA256SUMS-monomory.txt`
+            - Tarball npm : `monomory-${{ steps.meta.outputs.version }}.tgz` + `SHA256SUMS-monomory.txt`
             - npm : https://www.npmjs.com/package/monomory
             - Docker : `ghcr.io/monority/monomory` et Docker Hub (`linux/amd64`, `linux/arm64`)
 
@@ -160,6 +160,11 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/monority/monority-memory-releases
+            org.opencontainers.image.version=${{ needs.npm-package.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
   notify-hub:
     name: Synchroniser le Hub central

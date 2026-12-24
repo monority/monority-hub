@@ -291,21 +291,37 @@ export async function fetchGitHubRepoBundle(repoInput: string): Promise<{ data?:
   };
 }
 
+export async function fetchGitHubFileText(
+  repoSlug: string,
+  filePath: string
+): Promise<{ text?: string; error?: string }> {
+  const cleanPath = filePath.replace(/^\/+/, '');
+  const res = await fetchGitHubJson<RawGitHubContent>(`/repos/${repoSlug}/contents/${cleanPath}`);
+  if (res.error) return { error: res.error };
+  if (!res.data?.content) return { error: `Fichier ${cleanPath} introuvable.` };
+  return { text: decodeBase64Utf8(res.data.content) };
+}
+
 export async function pullGitHubUpdates(
   repoInput: string,
-  options?: { includeDocsAndLicense?: boolean }
-): Promise<{ data?: GitHubSyncResult; error?: string }> {
+  options?: { includeDocsAndLicense?: boolean; releaseRepo?: string }
+): Promise<{ data?: GitHubSyncResult & { pushedAt?: string }; error?: string }> {
   const repoSlug = parseGitHubRepo(repoInput);
   if (!repoSlug) {
     return { error: 'Identifiant GitHub invalide.' };
   }
 
+  const releaseTarget = options?.releaseRepo ? parseGitHubRepo(options.releaseRepo) || repoSlug : repoSlug;
   const repoRes = await fetchGitHubJson<RawGitHubRepo>(`/repos/${repoSlug}`);
-  if (repoRes.error || !repoRes.data) {
+  const releaseRepoRes =
+    releaseTarget === repoSlug ? repoRes : await fetchGitHubJson<RawGitHubRepo>(`/repos/${releaseTarget}`);
+
+  const activeRepo = repoRes.data || releaseRepoRes.data;
+  if (!activeRepo) {
     return { error: repoRes.error || 'Échec de la synchronisation GitHub.' };
   }
 
-  const releases = await fetchReleasesOrTags(repoSlug);
+  const releases = await fetchReleasesOrTags(releaseTarget);
   const latestStable = releases.find((r) => !r.prerelease) ?? releases[0];
 
   let readmeMarkdown: string | undefined;
@@ -313,7 +329,7 @@ export async function pullGitHubUpdates(
   let licenseText: string | undefined;
   let licenseUrl: string | undefined;
 
-  if (options?.includeDocsAndLicense) {
+  if (options?.includeDocsAndLicense && repoRes.data) {
     const [readmeRes, licenseRes] = await Promise.all([
       fetchGitHubReadme(repoSlug),
       fetchGitHubLicense(repoSlug),
@@ -326,10 +342,11 @@ export async function pullGitHubUpdates(
 
   return {
     data: {
-      repoSlug: repoRes.data.full_name,
-      stars: repoRes.data.stargazers_count,
-      defaultBranch: repoRes.data.default_branch,
+      repoSlug: activeRepo.full_name,
+      stars: activeRepo.stargazers_count,
+      defaultBranch: activeRepo.default_branch,
       latestVersion: latestStable?.tag,
+      pushedAt: activeRepo.pushed_at,
       releases,
       readmeMarkdown,
       licenseSpdx,

@@ -24,15 +24,18 @@
       "name": "Monority Memory (monomory)",
       "repo": "monority/monority-memory",
       "releaseRepo": "monority/monority-memory-releases",
+      "npmPackage": "monomory",
       "summary": "Serveur Node.js 22+ avec node:sqlite intégré, CLI npm (monomory), serveur MCP, tarball npm (.tgz) et image Docker multi-arch (amd64/arm64).",
-      "homepage": "https://monority.dev",
+      "homepage": "https://mory.monority.dev",
       "docPath": "README.md"
     },
     {
       "slug": "monority-ui",
       "name": "@monority/ui",
       "repo": "monority/lib-monority-react",
-      "summary": "Bibliothèque de plus de 130 composants React 19 & TypeScript, sobre, accessible et durable.",
+      "npmPackage": "@monority/ui",
+      "license": "MIT",
+      "summary": "Bibliothèque de 133 composants React 19 & TypeScript, 10 thèmes intégrés, sobre, accessible et sans conflit CSS.",
       "homepage": "https://ui.monority.dev",
       "docPath": "README.md"
     },
@@ -40,7 +43,8 @@
       "slug": "monority-font",
       "name": "Monority Font",
       "repo": "monority/monority-font",
-      "summary": "Police de caractères variable conçue sur mesure pour les interfaces de l'écosystème Monority.",
+      "license": "SIL OFL 1.1",
+      "summary": "Police de caractères variable (Monolithy) conçue sur mesure pour les interfaces de l'écosystème Monority.",
       "homepage": "https://font.monority.dev",
       "docPath": "README.md"
     },

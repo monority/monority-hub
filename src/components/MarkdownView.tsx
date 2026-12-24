@@ -4,10 +4,11 @@ import { Check, Copy } from 'lucide-react';
 interface MarkdownViewProps {
   content: string;
   compact?: boolean;
+  onSelectPath?: (path: string) => void;
 }
 
 function isSafeUrl(url: string): boolean {
-  if (url.startsWith('./') || url.startsWith('#')) return true;
+  if (url.startsWith('./') || url.startsWith('../') || url.startsWith('#')) return true;
   try {
     const parsed = new URL(url, 'https://example.com');
     return parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:';
@@ -16,9 +17,19 @@ function isSafeUrl(url: string): boolean {
   }
 }
 
-function renderInline(text: string): React.ReactNode[] {
+function normalizeRelativeRepoPath(url: string): string | null {
+  if (!url.startsWith('./') && !url.startsWith('../')) return null;
+  const clean = url.split('#')[0].replace(/^(\.\.\/)+/, '').replace(/^\.\//, '');
+  return clean || null;
+}
+
+function renderInline(
+  text: string,
+  onSelectPath?: (path: string) => void
+): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
-  const tokenRegex = /(`[^`]+`|\*\*\[[^\]]+\]\([^)]+\)\*\*|\*\*[^*]+\*\*|_[^_]+_|\[[^\]]+\]\([^)]+\))/g;
+  const tokenRegex =
+    /(`[^`]+`|!\[[^\]]*\]\([^)]+\)|\*\*\[[^\]]+\]\([^)]+\)\*\*|\*\*[^*]+\*\*|_[^_]+_|\[[^\]]+\]\([^)]+\))/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let keyIdx = 0;
@@ -38,21 +49,57 @@ function renderInline(text: string): React.ReactNode[] {
           {token.slice(1, -1)}
         </code>
       );
+    } else if (token.startsWith('![')) {
+      const imgMatch = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(token);
+      if (imgMatch && /^https?:\/\//i.test(imgMatch[2])) {
+        nodes.push(
+          <img
+            key={`img-${keyIdx++}`}
+            src={imgMatch[2]}
+            alt={imgMatch[1]}
+            loading="lazy"
+            className="inline-block align-middle max-h-6 mr-1.5 my-0.5"
+          />
+        );
+      } else if (imgMatch) {
+        nodes.push(
+          <span
+            key={`img-alt-${keyIdx++}`}
+            className="inline-block text-xs font-mono text-zinc-500 dark:text-zinc-400"
+          >
+            [{imgMatch[1] || 'image'}]
+          </span>
+        );
+      }
     } else if (token.startsWith('**[') && token.endsWith(')**')) {
       const inner = token.slice(2, -2);
       const linkMatch = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(inner);
       if (linkMatch && isSafeUrl(linkMatch[2])) {
-        nodes.push(
-          <a
-            key={`slink-${keyIdx++}`}
-            href={linkMatch[2]}
-            target={linkMatch[2].startsWith('http') ? '_blank' : undefined}
-            rel={linkMatch[2].startsWith('http') ? 'noopener noreferrer' : undefined}
-            className="font-semibold text-blue-600 dark:text-blue-400 hover:underline underline-offset-2"
-          >
-            {linkMatch[1]}
-          </a>
-        );
+        const relPath = normalizeRelativeRepoPath(linkMatch[2]);
+        if (relPath && onSelectPath) {
+          nodes.push(
+            <button
+              key={`slink-${keyIdx++}`}
+              type="button"
+              onClick={() => onSelectPath(relPath)}
+              className="font-semibold text-blue-600 dark:text-blue-400 hover:underline underline-offset-2 cursor-pointer"
+            >
+              {linkMatch[1]}
+            </button>
+          );
+        } else {
+          nodes.push(
+            <a
+              key={`slink-${keyIdx++}`}
+              href={linkMatch[2]}
+              target={linkMatch[2].startsWith('http') ? '_blank' : undefined}
+              rel={linkMatch[2].startsWith('http') ? 'noopener noreferrer' : undefined}
+              className="font-semibold text-blue-600 dark:text-blue-400 hover:underline underline-offset-2"
+            >
+              {linkMatch[1]}
+            </a>
+          );
+        }
       } else {
         nodes.push(token);
       }
@@ -73,23 +120,38 @@ function renderInline(text: string): React.ReactNode[] {
       if (linkMatch && isSafeUrl(linkMatch[2])) {
         const label = linkMatch[1];
         const isCodeLabel = label.startsWith('`') && label.endsWith('`');
-        nodes.push(
-          <a
-            key={`link-${keyIdx++}`}
-            href={linkMatch[2]}
-            target={linkMatch[2].startsWith('http') ? '_blank' : undefined}
-            rel={linkMatch[2].startsWith('http') ? 'noopener noreferrer' : undefined}
-            className="text-blue-600 dark:text-blue-400 hover:underline underline-offset-2"
-          >
-            {isCodeLabel ? (
-              <code className="px-1.5 py-0.5 text-[0.85em] font-mono bg-zinc-100 dark:bg-zinc-800/80 rounded">
-                {label.slice(1, -1)}
-              </code>
-            ) : (
-              label
-            )}
-          </a>
+        const labelNode = isCodeLabel ? (
+          <code className="px-1.5 py-0.5 text-[0.85em] font-mono bg-zinc-100 dark:bg-zinc-800/80 rounded">
+            {label.slice(1, -1)}
+          </code>
+        ) : (
+          label
         );
+        const relPath = normalizeRelativeRepoPath(linkMatch[2]);
+        if (relPath && onSelectPath) {
+          nodes.push(
+            <button
+              key={`link-${keyIdx++}`}
+              type="button"
+              onClick={() => onSelectPath(relPath)}
+              className="text-blue-600 dark:text-blue-400 hover:underline underline-offset-2 cursor-pointer"
+            >
+              {labelNode}
+            </button>
+          );
+        } else {
+          nodes.push(
+            <a
+              key={`link-${keyIdx++}`}
+              href={linkMatch[2]}
+              target={linkMatch[2].startsWith('http') ? '_blank' : undefined}
+              rel={linkMatch[2].startsWith('http') ? 'noopener noreferrer' : undefined}
+              className="text-blue-600 dark:text-blue-400 hover:underline underline-offset-2"
+            >
+              {labelNode}
+            </a>
+          );
+        }
       } else {
         nodes.push(token);
       }
@@ -143,7 +205,7 @@ function CodeBlock({ code, lang }: { code: string; lang: string }) {
   );
 }
 
-export function MarkdownView({ content, compact = false }: MarkdownViewProps) {
+export function MarkdownView({ content, compact = false, onSelectPath }: MarkdownViewProps) {
   const lines = content.replace(/\r\n/g, '\n').split('\n');
   const blocks: React.ReactNode[] = [];
   let i = 0;
@@ -193,7 +255,7 @@ export function MarkdownView({ content, compact = false }: MarkdownViewProps) {
               <tr className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 text-xs font-semibold text-zinc-700 dark:text-zinc-300">
                 {headerCells.map((cell, idx) => (
                   <th key={idx} className="py-2.5 px-3.5 whitespace-nowrap">
-                    {renderInline(cell)}
+                    {renderInline(cell, onSelectPath)}
                   </th>
                 ))}
               </tr>
@@ -206,7 +268,7 @@ export function MarkdownView({ content, compact = false }: MarkdownViewProps) {
                       key={cIdx}
                       className="py-2.5 px-3.5 text-zinc-700 dark:text-zinc-300 align-top"
                     >
-                      {renderInline(cell)}
+                      {renderInline(cell, onSelectPath)}
                     </td>
                   ))}
                 </tr>
@@ -236,7 +298,7 @@ export function MarkdownView({ content, compact = false }: MarkdownViewProps) {
               compact ? 'text-lg mt-4 mb-2' : 'text-2xl mt-1 mb-4 pb-3 border-b border-zinc-200 dark:border-zinc-800'
             }`}
           >
-            {renderInline(text)}
+            {renderInline(text, onSelectPath)}
           </h1>
         );
       } else if (level === 2) {
@@ -247,7 +309,7 @@ export function MarkdownView({ content, compact = false }: MarkdownViewProps) {
               compact ? 'text-base mt-3 mb-1.5' : 'text-lg mt-6 mb-2.5 pb-1.5 border-b border-zinc-100 dark:border-zinc-800/80'
             }`}
           >
-            {renderInline(text)}
+            {renderInline(text, onSelectPath)}
           </h2>
         );
       } else {
@@ -256,7 +318,7 @@ export function MarkdownView({ content, compact = false }: MarkdownViewProps) {
             key={`h3-${i}`}
             className="font-display font-semibold text-sm text-zinc-900 dark:text-zinc-100 mt-4 mb-1.5"
           >
-            {renderInline(text)}
+            {renderInline(text, onSelectPath)}
           </h3>
         );
       }
@@ -275,7 +337,7 @@ export function MarkdownView({ content, compact = false }: MarkdownViewProps) {
           key={`bq-${i}`}
           className="my-4 px-4 py-3 rounded-lg bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-700 dark:text-zinc-300"
         >
-          {renderInline(quoteLines.join(' '))}
+          {renderInline(quoteLines.join(' '), onSelectPath)}
         </blockquote>
       );
       continue;
@@ -291,7 +353,7 @@ export function MarkdownView({ content, compact = false }: MarkdownViewProps) {
         <ul key={`ul-${i}`} className="my-3 space-y-1.5 pl-5 list-disc text-sm text-zinc-700 dark:text-zinc-300">
           {items.map((item, idx) => (
             <li key={idx} className="leading-relaxed">
-              {renderInline(item)}
+              {renderInline(item, onSelectPath)}
             </li>
           ))}
         </ul>
@@ -309,7 +371,7 @@ export function MarkdownView({ content, compact = false }: MarkdownViewProps) {
         <ol key={`ol-${i}`} className="my-3 space-y-1.5 pl-5 list-decimal text-sm text-zinc-700 dark:text-zinc-300">
           {items.map((item, idx) => (
             <li key={idx} className="leading-relaxed">
-              {renderInline(item)}
+              {renderInline(item, onSelectPath)}
             </li>
           ))}
         </ol>
@@ -335,7 +397,7 @@ export function MarkdownView({ content, compact = false }: MarkdownViewProps) {
     if (paraLines.length > 0) {
       blocks.push(
         <p key={`p-${i}`} className="my-3 text-sm leading-relaxed text-zinc-700 dark:text-zinc-300 max-w-[74ch]">
-          {renderInline(paraLines.join(' '))}
+          {renderInline(paraLines.join(' '), onSelectPath)}
         </p>
       );
     }

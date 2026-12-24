@@ -1,0 +1,309 @@
+import type { Express } from 'express';
+import {
+  checkLoginRateLimit,
+  clearLoginAttempts,
+  extractBearerToken,
+  getActiveVaultKey,
+  hashPasswordScrypt,
+  initializeVaultKeyFromSecret,
+  issueSessionToken,
+  requireAuth,
+  revokeSessionToken,
+  verifyEnvPassword,
+  verifyPasswordScrypt,
+  verifySessionToken,
+} from './auth.ts';
+import { getEnvMasterPassword, IS_PROD } from './config.ts';
+import { runFullDomainScan } from './domainScanner.ts';
+import { readLimitedText, safeFetchWithRedirects } from './networkGuard.ts';
+import { getOrCreateVaultSalt, readDiskStore, writeDiskStore } from './store.ts';
+import { decryptStateEnvSecrets, encryptStateEnvSecrets } from './vaultCrypto.ts';
+
+export function registerApiRoutes(app: Express): void {
+  // Hardened response headers on all API endpoints (no caching of sensitive .env state)
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    next();
+  });
+
+  // Liveness endpoint
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, mode: IS_PROD ? 'production' : 'development' });
+  });
+
+  // Auth status
+  app.get('/api/auth/status', (req, res) => {
+    const envPass = getEnvMasterPassword();
+    const store = readDiskStore();
+    const configured = Boolean(envPass || store.authHash);
+    const hasToken = Boolean(verifySessionToken(extractBearerToken(req)));
+    const hasVaultKey = Boolean(getActiveVaultKey(store.vaultSalt));
+    res.json({
+      configured,
+      envOverride: Boolean(envPass),
+      authenticated: hasToken && hasVaultKey,
+      hasServerState: Boolean(store.state),
+      updatedAt: store.updatedAt ?? null,
+    });
+  });
+
+  // One-time first-run master password setup (only when no env password & no stored hash)
+  app.post('/api/auth/setup', (req, res) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkLoginRateLimit(clientIp)) {
+      res.status(429).json({ error: 'Trop de tentatives. Réessaie dans quelques minutes.' });
+      return;
+    }
+
+    const envPass = getEnvMasterPassword();
+    if (envPass) {
+      res.status(409).json({
+        error: 'Le mot de passe maître est déjà défini via variable d’environnement.',
+      });
+      return;
+    }
+
+    const store = readDiskStore();
+    if (store.authHash) {
+      res.status(409).json({ error: 'Un mot de passe maître est déjà configuré sur ce serveur.' });
+      return;
+    }
+
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (password.length < 8) {
+      res.status(400).json({ error: 'Choisis un mot de passe d’au moins 8 caractères.' });
+      return;
+    }
+
+    const { salt: vaultSalt } = getOrCreateVaultSalt(store);
+    const vaultKey = initializeVaultKeyFromSecret(password, vaultSalt);
+
+    const rawInitialState =
+      req.body?.initialState &&
+      typeof req.body.initialState === 'object' &&
+      !Array.isArray(req.body.initialState)
+        ? (req.body.initialState as Record<string, unknown>)
+        : undefined;
+
+    const encryptedInitialState = rawInitialState
+      ? encryptStateEnvSecrets(rawInitialState, vaultKey)
+      : store.state;
+
+    const now = new Date().toISOString();
+    writeDiskStore({
+      ...store,
+      authHash: hashPasswordScrypt(password),
+      vaultSalt,
+      state: encryptedInitialState,
+      updatedAt: rawInitialState ? now : store.updatedAt,
+    });
+
+    clearLoginAttempts(clientIp);
+    const session = issueSessionToken();
+    res.json({
+      token: session.token,
+      expiresAt: session.expiresAt,
+      hasServerState: Boolean(encryptedInitialState),
+    });
+  });
+
+  // Login
+  app.post('/api/auth/login', (req, res) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkLoginRateLimit(clientIp)) {
+      res.status(429).json({ error: 'Trop de tentatives. Réessaie dans quelques minutes.' });
+      return;
+    }
+
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const envPass = getEnvMasterPassword();
+    const store = readDiskStore();
+
+    let ok = false;
+    if (envPass) {
+      ok = verifyEnvPassword(password, envPass);
+    } else if (store.authHash) {
+      ok = verifyPasswordScrypt(password, store.authHash);
+    } else {
+      res.status(400).json({ error: 'Aucun mot de passe maître configuré.' });
+      return;
+    }
+
+    if (!ok) {
+      res.status(401).json({ error: 'Mot de passe maître incorrect.' });
+      return;
+    }
+
+    const { salt: vaultSalt, created: saltCreated } = getOrCreateVaultSalt(store);
+    const vaultKey = initializeVaultKeyFromSecret(password, vaultSalt);
+
+    // Upgrade legacy stores seamlessly (persist vaultSalt & encrypt any legacy plaintext .env values)
+    if (saltCreated) {
+      const upgradedState = store.state
+        ? encryptStateEnvSecrets(store.state, vaultKey)
+        : undefined;
+      writeDiskStore({
+        ...store,
+        vaultSalt,
+        state: upgradedState,
+      });
+    }
+
+    clearLoginAttempts(clientIp);
+    const session = issueSessionToken();
+    res.json({
+      token: session.token,
+      expiresAt: session.expiresAt,
+      hasServerState: Boolean(store.state),
+    });
+  });
+
+  // Logout
+  app.post('/api/auth/logout', (req, res) => {
+    revokeSessionToken(extractBearerToken(req));
+    res.json({ ok: true });
+  });
+
+  // Hub state sync (multi-device, with transparent AES-256-GCM decrypt/encrypt of .env values)
+  app.get('/api/state', requireAuth, (_req, res) => {
+    const store = readDiskStore();
+    const vaultKey = getActiveVaultKey(store.vaultSalt);
+    if (!vaultKey) {
+      res.status(401).json({ error: 'Coffre verrouillé — reconnecte-toi avec ton mot de passe maître.' });
+      return;
+    }
+
+    const decryptedState = store.state
+      ? decryptStateEnvSecrets(store.state, vaultKey)
+      : null;
+
+    res.json({
+      state: decryptedState,
+      updatedAt: store.updatedAt ?? null,
+    });
+  });
+
+  app.put('/api/state', requireAuth, (req, res) => {
+    const body = req.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      res.status(400).json({ error: 'Payload d’état invalide.' });
+      return;
+    }
+
+    const store = readDiskStore();
+    const vaultKey = getActiveVaultKey(store.vaultSalt);
+    if (!vaultKey) {
+      res.status(401).json({ error: 'Coffre verrouillé — reconnecte-toi avec ton mot de passe maître.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const encryptedState = encryptStateEnvSecrets(body as Record<string, unknown>, vaultKey);
+
+    writeDiskStore({
+      ...store,
+      state: encryptedState,
+      updatedAt: now,
+    });
+    res.json({ ok: true, updatedAt: now });
+  });
+
+  // Real Domain Scanner (DNS + TLS/SSL + HTTP Security Headers + RDAP)
+  app.post('/api/domain/scan', requireAuth, async (req, res) => {
+    const domain = typeof req.body?.domain === 'string' ? req.body.domain : '';
+    try {
+      const report = await runFullDomainScan(domain);
+      res.json(report);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Erreur lors du scan du domaine.',
+      });
+    }
+  });
+
+  // Server-side Uptime Probe
+  app.post('/api/uptime/check', requireAuth, async (req, res) => {
+    const targetUrl = typeof req.body?.url === 'string' ? req.body.url : '';
+    const checkedAt = new Date().toISOString();
+    try {
+      const result = await safeFetchWithRedirects(targetUrl, {
+        method: 'GET',
+        timeoutMs: 6500,
+      });
+      res.json({
+        checkedAt,
+        ok: result.response.status >= 200 && result.response.status < 400,
+        statusCode: result.response.status,
+        latencyMs: result.latencyMs,
+        finalUrl: result.finalUrl,
+      });
+    } catch (err) {
+      res.json({
+        checkedAt,
+        ok: false,
+        statusCode: 0,
+        latencyMs: 0,
+        error: err instanceof Error ? err.message : 'Service injoignable.',
+      });
+    }
+  });
+
+  // Server-side HTTP Endpoint Tester (Ops Toolbox)
+  app.post('/api/tools/http-test', requireAuth, async (req, res) => {
+    const rawUrl = typeof req.body?.url === 'string' ? req.body.url : '';
+    const rawMethod =
+      typeof req.body?.method === 'string' ? req.body.method.toUpperCase() : 'GET';
+    const allowedMethods = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']);
+    if (!allowedMethods.has(rawMethod)) {
+      res.status(400).json({ error: 'Méthode HTTP non supportée.' });
+      return;
+    }
+
+    const customHeaders: Record<string, string> = {};
+    if (req.body?.headers && typeof req.body.headers === 'object') {
+      for (const [k, v] of Object.entries(req.body.headers as Record<string, unknown>)) {
+        if (typeof v === 'string' && /^[A-Za-z0-9-]+$/.test(k) && k.toLowerCase() !== 'host') {
+          customHeaders[k] = v.slice(0, 1024);
+        }
+      }
+    }
+
+    const rawBody =
+      typeof req.body?.body === 'string' ? req.body.body.slice(0, 64 * 1024) : undefined;
+
+    try {
+      const result = await safeFetchWithRedirects(rawUrl, {
+        method: rawMethod,
+        headers: customHeaders,
+        body: rawBody,
+        timeoutMs: 8000,
+      });
+      const headersOut: Record<string, string> = {};
+      result.response.headers.forEach((value, key) => {
+        headersOut[key] = value;
+      });
+      const { text, truncated } =
+        rawMethod === 'HEAD'
+          ? { text: '', truncated: false }
+          : await readLimitedText(result.response, 48 * 1024);
+
+      res.json({
+        status: result.response.status,
+        statusText: result.response.statusText,
+        latencyMs: result.latencyMs,
+        finalUrl: result.finalUrl,
+        redirects: result.redirects,
+        headers: headersOut,
+        bodyPreview: text,
+        truncated,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Échec de la requête HTTP.',
+      });
+    }
+  });
+}

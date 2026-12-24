@@ -36,6 +36,30 @@ function slugify(input) {
   );
 }
 
+async function fetchNpmLatestVersion(pkgName) {
+  if (!pkgName) return null;
+  try {
+    const encoded = encodeURIComponent(pkgName).replace(/%40/g, '@');
+    const res = await fetch(`https://registry.npmjs.org/${encoded}/latest`, {
+      headers: { Accept: 'application/json', 'User-Agent': 'monority-hub-sync' },
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data?.version ? `v${String(data.version).replace(/^v/, '')}` : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fileExists(filePath) {
+  try {
+    await fs.access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function fetchAppState(app) {
   // `repo` reste le depot source (eventuellement prive). `releaseRepo` (optionnel)
   // est le depot public ou sont publies les binaires et les releases.
@@ -44,13 +68,23 @@ async function fetchAppState(app) {
   const releaseRepoData =
     releaseRepo === app.repo ? sourceRepoData : await ghJson(`/repos/${releaseRepo}`);
   const repoData = sourceRepoData || releaseRepoData;
+
+  const hasLocalLicense = await fileExists(path.resolve('licenses', `${app.slug}-LICENSE.txt`));
+  const defaultLicenseLabel = app.license || (hasLocalLicense ? 'LICENSE' : '—');
+
   if (!repoData) {
     console.warn(`[skip] Dépôt introuvable ou privé sans token : ${app.repo}`);
+    const npmVersion = await fetchNpmLatestVersion(app.npmPackage);
     return {
       ...app,
-      latestVersion: '—',
-      releaseUrl: `https://github.com/${releaseRepo}/releases`,
-      licenseSpdx: '—',
+      latestVersion: npmVersion || '—',
+      releaseUrl: npmVersion
+        ? `https://www.npmjs.com/package/${app.npmPackage}`
+        : `https://github.com/${releaseRepo}/releases`,
+      downloads: {},
+      licenseSpdx: defaultLicenseLabel,
+      docContent: null,
+      licenseContent: null,
       releases: [],
     };
   }
@@ -71,6 +105,8 @@ async function fetchAppState(app) {
   }
 
   const latest = releases.find((r) => !r.prerelease) || releases[0];
+  const npmVersion = !latest && app.npmPackage ? await fetchNpmLatestVersion(app.npmPackage) : null;
+
   const assets = latest?.assets || [];
   const findAsset = (re) => assets.find((a) => re.test(a.name || ''))?.browser_download_url || '';
   const downloads = {
@@ -82,15 +118,18 @@ async function fetchAppState(app) {
   let docContent = null;
   let licenseContent = null;
   let licenseSpdx =
-    repoData.license?.spdx_id && repoData.license.spdx_id !== 'NOASSERTION'
+    app.license ||
+    (repoData.license?.spdx_id && repoData.license.spdx_id !== 'NOASSERTION'
       ? repoData.license.spdx_id
-      : 'LICENSE';
+      : 'LICENSE');
+
+  const contentRepo = sourceRepoData ? app.repo : releaseRepo;
 
   if (app.syncDocs) {
     const docEndpoint =
       app.docPath && app.docPath !== 'README.md'
-        ? `/repos/${app.repo}/contents/${app.docPath}`
-        : `/repos/${app.repo}/readme`;
+        ? `/repos/${contentRepo}/contents/${app.docPath}`
+        : `/repos/${contentRepo}/readme`;
     const docData = await ghJson(docEndpoint);
     if (docData?.content) {
       docContent = decodeBase64(docData.content);
@@ -98,10 +137,10 @@ async function fetchAppState(app) {
   }
 
   if (app.syncLicenses) {
-    const licData = await ghJson(`/repos/${app.repo}/license`);
+    const licData = await ghJson(`/repos/${contentRepo}/license`);
     if (licData?.content) {
       licenseContent = decodeBase64(licData.content);
-      if (licData.license?.spdx_id && licData.license.spdx_id !== 'NOASSERTION') {
+      if (!app.license && licData.license?.spdx_id && licData.license.spdx_id !== 'NOASSERTION') {
         licenseSpdx = licData.license.spdx_id;
       }
     }
@@ -111,8 +150,12 @@ async function fetchAppState(app) {
     ...app,
     summary: app.summary || repoData.description || '',
     homepage: app.homepage || repoData.homepage || '',
-    latestVersion: latest?.tag_name || '—',
-    releaseUrl: latest?.html_url || `https://github.com/${releaseRepo}/releases`,
+    latestVersion: latest?.tag_name || npmVersion || '—',
+    releaseUrl:
+      latest?.html_url ||
+      (npmVersion
+        ? `https://www.npmjs.com/package/${app.npmPackage}`
+        : `https://github.com/${releaseRepo}/releases`),
     downloads,
     licenseSpdx,
     docContent,
@@ -166,12 +209,13 @@ async function main() {
     } catch (err) {
       // Un depot inaccessible ou une erreur API ne doit pas bloquer la synchro des autres apps.
       console.warn(`[skip] Echec de synchronisation de ${app.repo} : ${err.message}`);
+      const hasLocalLicense = await fileExists(path.resolve('licenses', `${app.slug}-LICENSE.txt`));
       state = {
         ...app,
-        latestVersion: '-',
+        latestVersion: '—',
         releaseUrl: `https://github.com/${app.releaseRepo || app.repo}/releases`,
         downloads: {},
-        licenseSpdx: '-',
+        licenseSpdx: app.license || (hasLocalLicense ? 'LICENSE' : '—'),
         docContent: null,
         licenseContent: null,
         releases: [],
@@ -256,7 +300,8 @@ async function main() {
   if (generateReleasesLog) {
     const log = [`# Journal des versions — ${manifest.title || 'Monority'}`, ''];
     for (const app of results) {
-      log.push(`## ${app.name} (\`${app.repo}\`)`, '');
+      const publicRepo = app.releaseRepo || app.repo;
+      log.push(`## ${app.name} (\`${publicRepo}\`)`, '');
       for (const rel of (app.releases || []).slice(0, 5)) {
         const date = rel.published_at ? rel.published_at.slice(0, 10) : '—';
         log.push(
