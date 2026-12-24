@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
+    "dev:local": "tsx server.ts --port=4173",
     "start": "node server.ts",
     "build": "vite build",
     "preview": "vite preview",

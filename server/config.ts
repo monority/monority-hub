@@ -4,7 +4,23 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
-export const PORT = Number.parseInt(process.env.PORT || '3000', 10) || 3000;
+function resolvePort(): number {
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg.startsWith('--port=')) {
+      const parsed = Number.parseInt(arg.slice(7), 10);
+      if (parsed > 0 && parsed < 65536) return parsed;
+    } else if ((arg === '--port' || arg === '-p') && args[i + 1]) {
+      const parsed = Number.parseInt(args[i + 1], 10);
+      if (parsed > 0 && parsed < 65536) return parsed;
+    }
+  }
+  const envPort = Number.parseInt(process.env.PORT || '3000', 10);
+  return envPort > 0 && envPort < 65536 ? envPort : 3000;
+}
+
+export const PORT = resolvePort();
 export const IS_PROD = process.env.NODE_ENV === 'production';
 
 // Ephemeral fallback signing key when HUB_SESSION_SECRET is not set
