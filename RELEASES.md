@@ -2,21 +2,6 @@
 
 ## Monority Companion (`monority/monority-companion-releases`)
 
-### [`v1.0.0`](https://github.com/monority/monority-companion-releases/releases/tag/v1.0.0) — Monority Companion v1.0.0 (2026-12-18)
-
-## Monority Companion v1.0.0
-
-Première version publique de Monority Companion pour Windows x64.
-
-### Téléchargements
-
-- **Windows x64** : `Monority.Companion_1.0.0_x64-portable.exe` (portable), `Monority.Companion_1.0.0_x64-setup.exe` (installateur NSIS), `Monority.Companion_1.0.0_x64_en-US.msi` (MSI)
-- **Vérification** : `SHA256SUMS-windows.txt`
-- **Mise à jour** : `latest.json`
-
-Les versions macOS (Universal) et Linux (AppImage, deb, tar.gz) seront ajoutées sur ce dépôt dès que possible.
-
-
 ## Monority Memory (monomory) (`monority/monority-memory-releases`)
 
 ### [`v0.2.6`](https://github.com/monority/monority-memory-releases/releases/tag/v0.2.6) — Monority Memory (monomory) v0.2.6 (2026-12-18)
