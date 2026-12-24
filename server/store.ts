@@ -38,9 +38,24 @@ export function readDiskStore(): DiskStore {
 
 export function writeDiskStore(next: DiskStore): void {
   ensureDataDir();
+  const payload = JSON.stringify({ ...next, version: 2 }, null, 2);
   const tmpFile = `${STORE_FILE}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify({ ...next, version: 2 }, null, 2), { mode: 0o600 });
-  fs.renameSync(tmpFile, STORE_FILE);
+  fs.writeFileSync(tmpFile, payload, { mode: 0o600 });
+  try {
+    fs.renameSync(tmpFile, STORE_FILE);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'EPERM' || code === 'EACCES') {
+      fs.writeFileSync(STORE_FILE, payload, { mode: 0o600 });
+      try {
+        fs.unlinkSync(tmpFile);
+      } catch {
+        // ignore cleanup error
+      }
+      return;
+    }
+    throw err;
+  }
 }
 
 export function getOrCreateVaultSalt(store: DiskStore): { salt: string; created: boolean } {
