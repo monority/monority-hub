@@ -1,0 +1,695 @@
+import { useState, type Dispatch, type SetStateAction } from 'react';
+import {
+  auditDependenciesAgainstNpm,
+  auditVulnerabilitiesOsv,
+  fetchNpmLatestVersion,
+  mergeParsedEnvVars,
+  parseEnvFileContent,
+  parsePackageJsonDeps,
+} from '../lib/audit';
+import {
+  fetchGitHubFileText,
+  fetchGitHubRepoBundle,
+  fetchUserPublicRepos,
+  parseGitHubRepo,
+  pullGitHubUpdates,
+} from '../lib/github';
+import type { LocalScanResult } from '../lib/localScanner';
+import { generateRepositoryFiles } from '../lib/repoGenerator';
+import type {
+  DependencyCheck,
+  EnvVarEntry,
+  HubRepoConfig,
+  ItemCategory,
+  RepoEntry,
+} from '../types';
+import type { FeedbackState } from './useHubWorkspace';
+
+function slugify(input: string): string {
+  return (
+    input
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'projet'
+  );
+}
+
+interface UseHubSyncParams {
+  projects: RepoEntry[];
+  setProjects: Dispatch<SetStateAction<RepoEntry[]>>;
+  setEnvVars: Dispatch<SetStateAction<EnvVarEntry[]>>;
+  config: HubRepoConfig;
+  setSelectedProjectId: Dispatch<SetStateAction<string | null>>;
+  setFeedback: Dispatch<SetStateAction<FeedbackState | null>>;
+}
+
+export function useHubSync({
+  projects,
+  setProjects,
+  setEnvVars,
+  config,
+  setSelectedProjectId,
+  setFeedback,
+}: UseHubSyncParams) {
+  const [syncingIds, setSyncingIds] = useState<Set<string>>(new Set());
+  const [auditingIds, setAuditingIds] = useState<Set<string>>(new Set());
+  const [syncingAll, setSyncingAll] = useState(false);
+  const [auditingAllDeps, setAuditingAllDeps] = useState(false);
+  const [scanningAccount, setScanningAccount] = useState(false);
+  const [addingRepo, setAddingRepo] = useState(false);
+  const [exportingZip, setExportingZip] = useState(false);
+
+  const syncSingleProject = async (target: RepoEntry): Promise<{ ok: boolean; note?: string }> => {
+    let updatedLatest = target.latestVersion;
+    let updatedReleaseUrl = target.releaseUrl;
+    let updatedPublishedAt = target.publishedAt;
+    let updatedPushedAt = target.pushedAt;
+    let updatedReleases = target.releases;
+    let updatedDoc = target.docMarkdown;
+    let updatedLicenseText = target.licenseText;
+    let updatedLicenseSpdx = target.licenseSpdx;
+    let syncError: string | undefined;
+
+    if (target.repo) {
+      const ghRes = await pullGitHubUpdates(target.repo, {
+        includeDocsAndLicense: true,
+        releaseRepo: target.releaseRepo,
+      });
+
+      if (ghRes.data) {
+        if (ghRes.data.latestVersion) updatedLatest = ghRes.data.latestVersion;
+        if (ghRes.data.releases.length > 0) {
+          updatedReleases = ghRes.data.releases;
+          updatedReleaseUrl = ghRes.data.releases[0].htmlUrl || updatedReleaseUrl;
+          updatedPublishedAt = ghRes.data.releases[0].publishedAt || updatedPublishedAt;
+        }
+        if (ghRes.data.pushedAt) updatedPushedAt = ghRes.data.pushedAt;
+        if (ghRes.data.readmeMarkdown) updatedDoc = ghRes.data.readmeMarkdown;
+        if (ghRes.data.licenseText) updatedLicenseText = ghRes.data.licenseText;
+        if (ghRes.data.licenseSpdx) updatedLicenseSpdx = ghRes.data.licenseSpdx;
+      } else {
+        syncError = ghRes.error;
+      }
+    }
+
+    if (target.npmPackage) {
+      const npmLatest = await fetchNpmLatestVersion(target.npmPackage);
+      if (npmLatest) {
+        const formatted = `v${npmLatest}`;
+        if (!updatedLatest || updatedLatest === '—' || syncError) {
+          updatedLatest = formatted;
+          updatedReleaseUrl = `https://www.npmjs.com/package/${target.npmPackage}`;
+          syncError = undefined;
+        }
+      }
+    }
+
+    const now = new Date().toISOString();
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.id === target.id
+          ? {
+              ...p,
+              latestVersion: updatedLatest,
+              releaseUrl: updatedReleaseUrl,
+              publishedAt: updatedPublishedAt,
+              pushedAt: updatedPushedAt,
+              releases: updatedReleases,
+              docMarkdown: updatedDoc,
+              licenseText: updatedLicenseText,
+              licenseSpdx: updatedLicenseSpdx,
+              lastSyncedAt: now,
+              syncError,
+            }
+          : p
+      )
+    );
+
+    return syncError ? { ok: false, note: syncError } : { ok: true, note: updatedLatest };
+  };
+
+  const handleSyncOne = async (id: string) => {
+    const target = projects.find((p) => p.id === id);
+    if (!target) return;
+    setSyncingIds((prev) => new Set(prev).add(id));
+    setFeedback(null);
+
+    const res = await syncSingleProject(target);
+
+    setSyncingIds((prev) => {
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+
+    setFeedback({
+      tone: res.ok ? 'success' : 'warning',
+      message: res.ok
+        ? `${target.name} synchronisé (${res.note || 'à jour'}).`
+        : `${target.name} : ${res.note || 'dépôt privé ou inaccessible publiquement.'}`,
+    });
+  };
+
+  const handleSyncAll = async () => {
+    setSyncingAll(true);
+    setFeedback(null);
+    let okCount = 0;
+    let warnCount = 0;
+
+    for (const project of projects) {
+      if (!project.repo && !project.npmPackage) continue;
+      setSyncingIds((prev) => new Set(prev).add(project.id));
+      const res = await syncSingleProject(project);
+      if (res.ok) okCount += 1;
+      else warnCount += 1;
+      setSyncingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(project.id);
+        return next;
+      });
+    }
+
+    setSyncingAll(false);
+    setFeedback({
+      tone: warnCount > 0 ? 'warning' : 'success',
+      message:
+        warnCount > 0
+          ? `Synchronisation terminée : ${okCount} OK, ${warnCount} dépôt(s) privé(s) ou sans release publique.`
+          : `Tous les dépôts synchronisés (${okCount} vérifiés).`,
+    });
+  };
+
+  const auditDepsForProject = async (
+    project: RepoEntry
+  ): Promise<{ ok: boolean; outdated: number; vulns: number; total: number; error?: string }> => {
+    let baseDeps = project.dependencies ?? [];
+    let detectedVersion: string | undefined;
+
+    if (project.repo) {
+      const pkgRes = await fetchGitHubFileText(project.repo, 'package.json');
+      if (pkgRes.text) {
+        const parsed = parsePackageJsonDeps(pkgRes.text);
+        if (!parsed.error) {
+          const existingCargo = baseDeps.filter((d) => d.ecosystem === 'crates.io');
+          baseDeps = [...parsed.deps, ...existingCargo];
+          detectedVersion = parsed.version;
+        }
+      } else if (baseDeps.length === 0) {
+        return {
+          ok: false,
+          outdated: 0,
+          vulns: 0,
+          total: 0,
+          error:
+            pkgRes.error?.includes('privé') || pkgRes.error?.includes('introuvable')
+              ? 'Dépôt privé ou sans package.json public — utilise "Scanner un dossier" pour l’auditer localement.'
+              : pkgRes.error || 'package.json introuvable.',
+        };
+      }
+    }
+
+    if (baseDeps.length === 0) {
+      return { ok: false, outdated: 0, vulns: 0, total: 0, error: 'Aucune dépendance à auditer.' };
+    }
+
+    const withNpm = await auditDependenciesAgainstNpm(baseDeps);
+    const osvRes = await auditVulnerabilitiesOsv(withNpm);
+
+    const outdated = osvRes.deps.filter(
+      (d) => d.updateKind === 'major' || d.updateKind === 'minor' || d.updateKind === 'patch'
+    ).length;
+
+    const now = new Date().toISOString();
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.id === project.id
+          ? {
+              ...p,
+              dependencies: osvRes.deps,
+              depsCheckedAt: now,
+              cveCheckedAt: now,
+              installedVersion:
+                p.installedVersion || (detectedVersion ? `v${detectedVersion}` : undefined),
+            }
+          : p
+      )
+    );
+
+    return { ok: true, outdated, vulns: osvRes.vulnCount, total: osvRes.deps.length };
+  };
+
+  const handleAuditDepsOne = async (id: string) => {
+    const target = projects.find((p) => p.id === id);
+    if (!target) return;
+    setAuditingIds((prev) => new Set(prev).add(id));
+    setFeedback(null);
+
+    const res = await auditDepsForProject(target);
+
+    setAuditingIds((prev) => {
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+
+    if (res.ok) {
+      setFeedback({
+        tone: res.vulns > 0 ? 'error' : res.outdated > 0 ? 'warning' : 'success',
+        message: `${target.name} : ${res.total} dépendances auditées · ${res.outdated} MAJ · ${res.vulns} CVE (OSV.dev).`,
+      });
+    } else {
+      setFeedback({ tone: 'warning', message: `${target.name} : ${res.error}` });
+    }
+  };
+
+  const handleAuditCveOneProject = async (id: string) => {
+    const target = projects.find((p) => p.id === id);
+    if (!target?.dependencies || target.dependencies.length === 0) return;
+    setAuditingIds((prev) => new Set(prev).add(id));
+    const osvRes = await auditVulnerabilitiesOsv(target.dependencies);
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.id === id
+          ? { ...p, dependencies: osvRes.deps, cveCheckedAt: new Date().toISOString() }
+          : p
+      )
+    );
+    setAuditingIds((prev) => {
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+    setFeedback({
+      tone: osvRes.error ? 'warning' : osvRes.vulnCount > 0 ? 'error' : 'success',
+      message: osvRes.error
+        ? osvRes.error
+        : `${target.name} : scan OSV.dev terminé (${osvRes.vulnCount} CVE trouvée${osvRes.vulnCount > 1 ? 's' : ''}).`,
+    });
+  };
+
+  const handleAuditAllDeps = async () => {
+    setAuditingAllDeps(true);
+    setFeedback(null);
+    let auditedProjects = 0;
+    let totalOutdated = 0;
+    let totalVulns = 0;
+    let skipped = 0;
+
+    for (const project of projects) {
+      if (!project.repo && (project.dependencies?.length ?? 0) === 0) continue;
+      setAuditingIds((prev) => new Set(prev).add(project.id));
+      const res = await auditDepsForProject(project);
+      if (res.ok) {
+        auditedProjects += 1;
+        totalOutdated += res.outdated;
+        totalVulns += res.vulns;
+      } else {
+        skipped += 1;
+      }
+      setAuditingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(project.id);
+        return next;
+      });
+    }
+
+    setAuditingAllDeps(false);
+    setFeedback({
+      tone: totalVulns > 0 ? 'error' : totalOutdated > 0 || skipped > 0 ? 'warning' : 'success',
+      message: `Audit npm + OSV.dev : ${auditedProjects} projet(s) analysé(s), ${totalOutdated} MAJ, ${totalVulns} CVE${
+        skipped > 0
+          ? ` (${skipped} dépôt(s) privé(s) à scanner via "Scanner un dossier")`
+          : ''
+      }.`,
+    });
+  };
+
+  const handleSaveProjectDeps = (projectId: string, deps: DependencyCheck[]) => {
+    const now = new Date().toISOString();
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.id === projectId ? { ...p, dependencies: deps, depsCheckedAt: now, cveCheckedAt: now } : p
+      )
+    );
+    const outdated = deps.filter(
+      (d) => d.updateKind === 'major' || d.updateKind === 'minor' || d.updateKind === 'patch'
+    ).length;
+    const vulns = deps.reduce((acc, d) => acc + (d.vulnerabilities?.length ?? 0), 0);
+    setFeedback({
+      tone: vulns > 0 ? 'error' : outdated > 0 ? 'warning' : 'success',
+      message: `${deps.length} dépendances auditées · ${outdated} MAJ · ${vulns} CVE.`,
+    });
+  };
+
+  const handleApplyLocalScan = async (payload: {
+    targetProjectId: string | '__new__';
+    newProjectName: string;
+    result: LocalScanResult;
+    importDeps: boolean;
+    importEnv: boolean;
+    runAuditAfter: boolean;
+  }) => {
+    const { result, importDeps, importEnv, runAuditAfter } = payload;
+    const now = new Date().toISOString();
+    let projectId = payload.targetProjectId;
+
+    if (projectId === '__new__') {
+      const id = `${slugify(payload.newProjectName)}-${Date.now().toString(36)}`;
+      const entry: RepoEntry = {
+        id,
+        slug: slugify(payload.newProjectName),
+        name: payload.newProjectName,
+        category: result.cargoTomlFiles.length > 0 ? 'app' : 'tool',
+        repo: '',
+        summary: `Projet local importé depuis ${result.rootFolderName}.`,
+        localPath: result.rootFolderName,
+        localScannedAt: now,
+        localDepsCount: result.dependencies.length,
+        installedVersion: result.detectedVersion ? `v${result.detectedVersion}` : undefined,
+        latestVersion: result.detectedVersion ? `v${result.detectedVersion}` : '—',
+        licenseSpdx: 'LICENSE',
+        licenseText: '',
+        docPath: 'README.md',
+        docMarkdown: `# ${payload.newProjectName}\n\nImporté localement depuis ${result.rootFolderName}.`,
+        releases: [],
+      };
+      setProjects((prev) => [entry, ...prev]);
+      projectId = id;
+      setSelectedProjectId(id);
+    }
+
+    let finalDeps = result.dependencies;
+    let vulnCount = 0;
+    if (importDeps && finalDeps.length > 0 && runAuditAfter) {
+      const withNpm = await auditDependenciesAgainstNpm(finalDeps);
+      const osv = await auditVulnerabilitiesOsv(withNpm);
+      finalDeps = osv.deps;
+      vulnCount = osv.vulnCount;
+    }
+
+    // Always record localScannedAt, localPath, and detected local version for PC vs GitHub comparison
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.id === projectId
+          ? {
+              ...p,
+              localScannedAt: now,
+              localPath: result.rootFolderName || p.localPath,
+              localDepsCount: importDeps ? finalDeps.length : p.localDepsCount,
+              installedVersion: result.detectedVersion
+                ? `v${result.detectedVersion}`
+                : p.installedVersion,
+              ...(importDeps && finalDeps.length > 0
+                ? {
+                    dependencies: finalDeps,
+                    depsCheckedAt: now,
+                    cveCheckedAt: runAuditAfter ? now : p.cveCheckedAt,
+                  }
+                : {}),
+            }
+          : p
+      )
+    );
+
+    let importedEnvCount = 0;
+    if (importEnv && result.envFiles.length > 0) {
+      setEnvVars((prev) => {
+        let next = prev;
+        for (const ef of result.envFiles) {
+          importedEnvCount += ef.vars.length;
+          next = mergeParsedEnvVars(next, ef.vars, projectId, ef.scope, ef.isTemplate);
+        }
+        return next;
+      });
+    }
+
+    setFeedback({
+      tone: vulnCount > 0 ? 'error' : 'success',
+      message: `Scan PC terminé (${result.rootFolderName}) : ${
+        importDeps ? `${finalDeps.length} dépendances` : '0 dép.'
+      }${runAuditAfter && importDeps ? ` (${vulnCount} CVE)` : ''} · ${
+        importEnv ? `${importedEnvCount} var. .env` : '0 .env'
+      }.`,
+    });
+  };
+
+  const handlePullEnvTemplateOne = async (projectId: string) => {
+    const project = projects.find((p) => p.id === projectId);
+    if (!project?.repo) {
+      setFeedback({
+        tone: 'warning',
+        message: 'Aucun dépôt GitHub associé. Utilise le scanner de dossier local.',
+      });
+      return;
+    }
+
+    const candidates = ['.env.example', '.env.sample', '.env.template'];
+    let foundText: string | null = null;
+    let foundName = '';
+
+    for (const file of candidates) {
+      const res = await fetchGitHubFileText(project.repo, file);
+      if (res.text) {
+        foundText = res.text;
+        foundName = file;
+        break;
+      }
+    }
+
+    if (!foundText) {
+      setFeedback({
+        tone: 'warning',
+        message: `Aucun .env.example public trouvé sur ${project.repo}. Scanne le dossier local du projet.`,
+      });
+      return;
+    }
+
+    const parsed = parseEnvFileContent(foundText);
+    if (parsed.length === 0) {
+      setFeedback({
+        tone: 'warning',
+        message: `${foundName} trouvé sur ${project.repo}, mais aucune variable KEY=VALUE détectée.`,
+      });
+      return;
+    }
+
+    setEnvVars((prev) => mergeParsedEnvVars(prev, parsed, projectId, 'local', true));
+    setFeedback({
+      tone: 'success',
+      message: `${parsed.length} clé(s) importée(s) depuis ${project.repo}/${foundName}.`,
+    });
+  };
+
+  const handleAddGitHubRepo = async (input: string, category: ItemCategory) => {
+    const slug = parseGitHubRepo(input);
+    if (!slug) {
+      setFeedback({
+        tone: 'error',
+        message: 'Format GitHub invalide. Utilise "utilisateur/depot" ou une URL github.com.',
+      });
+      return;
+    }
+
+    if (projects.some((p) => p.repo.toLowerCase() === slug.toLowerCase())) {
+      setFeedback({ tone: 'warning', message: `Le dépôt ${slug} est déjà dans le hub.` });
+      return;
+    }
+
+    setAddingRepo(true);
+    setFeedback(null);
+    const res = await fetchGitHubRepoBundle(slug);
+    setAddingRepo(false);
+
+    if (res.data) {
+      const d = res.data;
+      const id = `${slugify(d.name)}-${Date.now().toString(36)}`;
+      const entry: RepoEntry = {
+        id,
+        slug: slugify(d.name),
+        name: d.name,
+        category,
+        repo: d.repoSlug,
+        summary: d.description,
+        homepage: d.homepage,
+        latestVersion: d.latestVersion,
+        releaseUrl: d.releases[0]?.htmlUrl || `https://github.com/${d.repoSlug}/releases`,
+        publishedAt: d.releases[0]?.publishedAt,
+        pushedAt: d.pushedAt,
+        licenseSpdx: d.licenseSpdx || 'MIT',
+        licenseText: d.licenseText || `Licence ${d.licenseSpdx || 'MIT'} — ${d.repoSlug}`,
+        docPath: 'README.md',
+        docMarkdown: d.readmeMarkdown || `# ${d.name}\n\n${d.description}`,
+        releases: d.releases,
+        lastSyncedAt: new Date().toISOString(),
+      };
+      setProjects((prev) => [entry, ...prev]);
+      setSelectedProjectId(id);
+      setFeedback({ tone: 'success', message: `${d.repoSlug} importé depuis GitHub.` });
+      return;
+    }
+
+    const repoName = slug.split('/')[1] || slug;
+    const id = `${slugify(repoName)}-${Date.now().toString(36)}`;
+    const entry: RepoEntry = {
+      id,
+      slug: slugify(repoName),
+      name: repoName,
+      category,
+      repo: slug,
+      summary: `Dépôt ${slug} (privé ou local).`,
+      latestVersion: '—',
+      licenseSpdx: 'LICENSE',
+      licenseText: `Propriétaire — ${slug}`,
+      docPath: 'README.md',
+      docMarkdown: `# ${repoName}\n\nDépôt privé suivi localement.`,
+      releases: [],
+      syncError: res.error,
+    };
+    setProjects((prev) => [entry, ...prev]);
+    setSelectedProjectId(id);
+    setFeedback({
+      tone: 'warning',
+      message: `${slug} ajouté en mode privé/local (${res.error || 'inaccessible publiquement'}).`,
+    });
+  };
+
+  const handleAddManualProject = (payload: {
+    name: string;
+    category: ItemCategory;
+    summary: string;
+    installedVersion: string;
+    latestVersion: string;
+    homepage: string;
+    localPath: string;
+  }) => {
+    const id = `${slugify(payload.name)}-${Date.now().toString(36)}`;
+    const entry: RepoEntry = {
+      id,
+      slug: slugify(payload.name),
+      name: payload.name,
+      category: payload.category,
+      repo: '',
+      summary: payload.summary,
+      homepage: payload.homepage || undefined,
+      localPath: payload.localPath || undefined,
+      installedVersion: payload.installedVersion || undefined,
+      latestVersion: payload.latestVersion || '—',
+      licenseSpdx: 'LICENSE',
+      licenseText: '',
+      docPath: 'README.md',
+      docMarkdown: `# ${payload.name}\n\n${payload.summary}`,
+      releases: [],
+    };
+    setProjects((prev) => [entry, ...prev]);
+    setSelectedProjectId(id);
+    setFeedback({ tone: 'success', message: `Projet local "${payload.name}" ajouté.` });
+  };
+
+  const handleScanAccount = async () => {
+    setScanningAccount(true);
+    setFeedback(null);
+    const res = await fetchUserPublicRepos(config.owner || 'monority');
+    setScanningAccount(false);
+
+    if (res.error || !res.repos) {
+      setFeedback({
+        tone: 'error',
+        message: res.error || `Impossible de scanner @${config.owner}.`,
+      });
+      return;
+    }
+
+    const existingSlugs = new Set(projects.map((p) => p.repo.toLowerCase()));
+    const newOnes = res.repos.filter(
+      (r) =>
+        !existingSlugs.has(r.fullName.toLowerCase()) &&
+        !r.name.endsWith('-releases') &&
+        r.name !== config.repoName
+    );
+
+    if (newOnes.length === 0) {
+      setFeedback({
+        tone: 'neutral',
+        message: `Tous les dépôts publics de @${config.owner} sont déjà dans le hub.`,
+      });
+      return;
+    }
+
+    const created: RepoEntry[] = newOnes.map((r) => ({
+      id: `${slugify(r.name)}-${Date.now().toString(36)}`,
+      slug: slugify(r.name),
+      name: r.name,
+      category: 'app',
+      repo: r.fullName,
+      summary: r.description,
+      homepage: r.homepage,
+      latestVersion: '—',
+      pushedAt: r.pushedAt,
+      licenseSpdx: r.licenseSpdx,
+      licenseText: `Licence ${r.licenseSpdx} — ${r.fullName}`,
+      docPath: 'README.md',
+      docMarkdown: `# ${r.name}\n\n${r.description}`,
+      releases: [],
+    }));
+
+    setProjects((prev) => [...created, ...prev]);
+    setFeedback({
+      tone: 'success',
+      message: `${created.length} nouveau(x) dépôt(s) public(s) importé(s) depuis @${config.owner}.`,
+    });
+  };
+
+  // Dynamic import of jszip so it is excluded from initial JS bundle
+  const handleDownloadZip = async () => {
+    setExportingZip(true);
+    try {
+      const [{ default: JSZip }, files] = await Promise.all([
+        import('jszip'),
+        Promise.resolve(generateRepositoryFiles(config, projects)),
+      ]);
+      const zip = new JSZip();
+      for (const file of files) {
+        zip.file(file.path, file.content);
+      }
+      const blob = await zip.generateAsync({ type: 'blob' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${config.repoName || 'monority-hub'}.zip`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      setFeedback({
+        tone: 'success',
+        message: `Archive ${config.repoName || 'monority-hub'}.zip générée (${files.length} fichiers).`,
+      });
+    } catch {
+      setFeedback({ tone: 'error', message: 'Impossible de générer l’archive .zip.' });
+    } finally {
+      setExportingZip(false);
+    }
+  };
+
+  return {
+    syncingIds,
+    auditingIds,
+    syncingAll,
+    auditingAllDeps,
+    scanningAccount,
+    addingRepo,
+    exportingZip,
+    handleSyncOne,
+    handleSyncAll,
+    handleAuditDepsOne,
+    handleAuditCveOneProject,
+    handleAuditAllDeps,
+    handleSaveProjectDeps,
+    handleApplyLocalScan,
+    handlePullEnvTemplateOne,
+    handleAddGitHubRepo,
+    handleAddManualProject,
+    handleScanAccount,
+    handleDownloadZip,
+  };
+}

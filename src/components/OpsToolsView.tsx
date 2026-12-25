@@ -1,14 +1,21 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Check,
-  Copy,
   KeyRound,
-  Loader2,
   Plus,
   RefreshCw,
   Send,
   Wrench,
 } from 'lucide-react';
+import { Button } from '@monority/ui/button';
+import { Callout } from '@monority/ui/callout';
+import { Card } from '@monority/ui/card';
+import { CopyButton } from '@monority/ui/copy-button';
+import { Input } from '@monority/ui/input';
+import { JsonViewer } from '@monority/ui/json-viewer';
+import { SegmentedControl } from '@monority/ui/segmented-control';
+import { Select } from '@monority/ui/select';
+import { Textarea } from '@monority/ui/textarea';
 import { runHttpTestServer, type HttpTestResult } from '../lib/apiClient';
 import type { EnvScope, RepoEntry, ServiceEntry } from '../types';
 
@@ -57,16 +64,13 @@ export function OpsToolsView({
   services,
   onInjectEnvSecret,
 }: OpsToolsViewProps) {
-  // Secret generator state
   const [format, setFormat] = useState<SecretFormat>('bearer');
   const [secretValue, setSecretValue] = useState<string>(() => generateCryptoSecret('bearer'));
-  const [copiedSecret, setCopiedSecret] = useState(false);
   const [targetProjectId, setTargetProjectId] = useState<string>(projects[0]?.id ?? '');
   const [targetKey, setTargetKey] = useState('API_SECRET_TOKEN');
   const [targetScope, setTargetScope] = useState<EnvScope>('prod');
   const [injectedOk, setInjectedOk] = useState(false);
 
-  // HTTP tester state
   const [method, setMethod] = useState<'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'>('GET');
   const [url, setUrl] = useState('https://monority.dev');
   const [rawHeaders, setRawHeaders] = useState('Accept: application/json');
@@ -85,21 +89,22 @@ export function OpsToolsView({
     }
   });
 
+  const parsedJsonBody = useMemo(() => {
+    if (!httpResult?.bodyPreview) return null;
+    try {
+      const parsed: unknown = JSON.parse(httpResult.bodyPreview);
+      if (parsed && typeof parsed === 'object') return parsed;
+      return null;
+    } catch {
+      return null;
+    }
+  }, [httpResult]);
+
   const handleRegenerate = (nextFormat?: SecretFormat) => {
     const f = nextFormat ?? format;
     if (nextFormat) setFormat(nextFormat);
     setSecretValue(generateCryptoSecret(f));
     setInjectedOk(false);
-  };
-
-  const handleCopySecret = async () => {
-    try {
-      await navigator.clipboard.writeText(secretValue);
-      setCopiedSecret(true);
-      setTimeout(() => setCopiedSecret(false), 1600);
-    } catch {
-      // ignore clipboard error
-    }
   };
 
   const handleInject = (e: React.FormEvent) => {
@@ -146,240 +151,208 @@ export function OpsToolsView({
     setHttpResult(res.data);
   };
 
-  const formatPreviewBody = (raw: string): string => {
-    try {
-      return JSON.stringify(JSON.parse(raw), null, 2);
-    } catch {
-      return raw;
-    }
-  };
-
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="font-display text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+        <h1 className="font-display text-2xl font-bold tracking-tight text-[var(--mr-text-primary)]">
           Outils Ops & Réseau
         </h1>
-        <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-          Générateur cryptographique de secrets relié à ton Coffre .env et testeur HTTP côté serveur (sans blocage CORS).
+        <p className="mt-1 text-sm text-[var(--mr-text-secondary)]">
+          Générateur cryptographique de secrets relié au Coffre .env et testeur HTTP côté serveur (sans blocage CORS).
         </p>
       </div>
 
       {/* Tool 1: .env Secret Generator */}
-      <section className="rounded-lg border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <Card padding="lg">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="flex items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-              <KeyRound className="h-4 w-4 text-zinc-500" />
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--mr-text-primary)]">
+              <KeyRound className="h-4 w-4 text-[var(--mr-text-secondary)]" />
               <span>Générateur de secrets .env</span>
             </h2>
-            <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+            <p className="mt-0.5 text-xs text-[var(--mr-text-secondary)]">
               Généré localement via Web Crypto (<span className="font-mono">getRandomValues</span>) avec injection directe dans un projet.
             </p>
           </div>
 
-          <div className="inline-flex flex-wrap rounded-md border border-zinc-200 bg-zinc-100 p-0.5 dark:border-zinc-800 dark:bg-zinc-950">
-            {(
-              [
-                ['bearer', 'Token mn_'],
-                ['hex256', 'Hex 256b'],
-                ['base64url', 'Base64URL'],
-                ['uuid', 'UUID v4'],
-                ['password', 'Mot de passe'],
-              ] as Array<[SecretFormat, string]>
-            ).map(([f, label]) => (
-              <button
-                key={f}
-                type="button"
-                onClick={() => handleRegenerate(f)}
-                className={`whitespace-nowrap rounded px-2.5 py-1 text-xs font-medium ${
-                  format === f
-                    ? 'bg-white text-zinc-900 shadow-xs dark:bg-zinc-800 dark:text-zinc-100'
-                    : 'text-zinc-600 dark:text-zinc-400'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            size="sm"
+            value={format}
+            onValueChange={(v) => handleRegenerate(v as SecretFormat)}
+            options={[
+              { value: 'bearer', label: 'Token mn_' },
+              { value: 'hex256', label: 'Hex 256b' },
+              { value: 'base64url', label: 'Base64URL' },
+              { value: 'uuid', label: 'UUID v4' },
+              { value: 'password', label: 'Mot de passe' },
+            ]}
+          />
         </div>
 
-        <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-          <input
-            type="text"
-            readOnly
-            value={secretValue}
-            className="min-w-0 flex-1 rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 font-mono text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-          />
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <div className="min-w-0 flex-1">
+            <Input size="sm" readOnly value={secretValue} inputClassName="font-mono" />
+          </div>
           <div className="flex shrink-0 gap-2">
-            <button
-              type="button"
+            <Button
+              size="sm"
+              variant="outline"
+              iconLeading={<RefreshCw className="h-3.5 w-3.5" />}
               onClick={() => handleRegenerate()}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-zinc-200 px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
-              <span>Régénérer</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleCopySecret()}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-zinc-900 px-3 py-2 text-xs font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
-            >
-              {copiedSecret ? (
-                <Check className="h-3.5 w-3.5 text-emerald-400 dark:text-emerald-600" />
-              ) : (
-                <Copy className="h-3.5 w-3.5" />
-              )}
-              <span>{copiedSecret ? 'Copié' : 'Copier'}</span>
-            </button>
+              Régénérer
+            </Button>
+            <CopyButton
+              value={secretValue}
+              label="Copier"
+              copiedLabel="Copié"
+              size="sm"
+              variant="primary"
+            />
           </div>
         </div>
 
         <form
           onSubmit={handleInject}
-          className="mt-4 grid grid-cols-1 gap-2.5 border-t border-zinc-100 pt-4 sm:grid-cols-6 dark:border-zinc-800"
+          className="grid grid-cols-1 gap-2.5 border-t border-[var(--mr-border-subtle)] pt-4 sm:grid-cols-6"
         >
-          <select
-            value={targetProjectId}
-            onChange={(e) => setTargetProjectId(e.target.value)}
-            className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 sm:col-span-2 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-          >
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-          <input
-            type="text"
-            value={targetKey}
-            onChange={(e) => setTargetKey(e.target.value)}
-            placeholder="NOM_DE_CLE"
-            className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-xs text-zinc-900 sm:col-span-2 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-          />
-          <select
-            value={targetScope}
-            onChange={(e) => setTargetScope(e.target.value as EnvScope)}
-            className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-          >
-            <option value="local">local</option>
-            <option value="dev">dev</option>
-            <option value="staging">staging</option>
-            <option value="prod">prod</option>
-          </select>
-          <button
-            type="submit"
-            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-zinc-200 px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-800"
-          >
-            {injectedOk ? (
-              <Check className="h-3.5 w-3.5 text-emerald-600" />
-            ) : (
-              <Plus className="h-3.5 w-3.5" />
-            )}
-            <span>{injectedOk ? 'Ajouté au coffre' : 'Envoyer au .env'}</span>
-          </button>
+          <div className="sm:col-span-2">
+            <Select
+              size="sm"
+              value={targetProjectId}
+              onChange={(e) => setTargetProjectId(e.target.value)}
+              options={projects.map((p) => ({ value: p.id, label: p.name }))}
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <Input
+              size="sm"
+              value={targetKey}
+              onChange={(e) => setTargetKey(e.target.value)}
+              placeholder="NOM_DE_CLE"
+              inputClassName="font-mono"
+            />
+          </div>
+          <div>
+            <Select
+              size="sm"
+              value={targetScope}
+              onChange={(e) => setTargetScope(e.target.value as EnvScope)}
+              options={[
+                { value: 'local', label: 'local' },
+                { value: 'dev', label: 'dev' },
+                { value: 'staging', label: 'staging' },
+                { value: 'prod', label: 'prod' },
+              ]}
+            />
+          </div>
+          <div>
+            <Button
+              type="submit"
+              size="sm"
+              variant="outline"
+              fullWidth
+              iconLeading={
+                injectedOk ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                ) : (
+                  <Plus className="h-3.5 w-3.5" />
+                )
+              }
+            >
+              {injectedOk ? 'Ajouté' : 'Envoyer au .env'}
+            </Button>
+          </div>
         </form>
-      </section>
+      </Card>
 
       {/* Tool 2: Server-Side HTTP Endpoint Tester */}
-      <section className="rounded-lg border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
+      <Card padding="lg">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="flex items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-              <Wrench className="h-4 w-4 text-zinc-500" />
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--mr-text-primary)]">
+              <Wrench className="h-4 w-4 text-[var(--mr-text-secondary)]" />
               <span>Testeur HTTP / Endpoints (serveur)</span>
             </h2>
-            <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+            <p className="mt-0.5 text-xs text-[var(--mr-text-secondary)]">
               Exécute des requêtes publiques depuis le backend Node.js sans limite CORS (hôtes privés bloqués).
             </p>
           </div>
           {publicServices.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
               {publicServices.slice(0, 4).map((s) => (
-                <button
+                <Button
                   key={s.id}
-                  type="button"
+                  size="sm"
+                  variant="ghost"
                   onClick={() => s.url && setUrl(s.url)}
-                  className="rounded bg-zinc-100 px-2 py-0.5 font-mono text-[11px] text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
                 >
                   {s.name.split(' ')[0]}
-                </button>
+                </Button>
               ))}
             </div>
           )}
         </div>
 
-        <form onSubmit={(e) => void handleRunHttp(e)} className="mt-4 space-y-3">
+        <form onSubmit={(e) => void handleRunHttp(e)} className="space-y-3">
           <div className="flex flex-col gap-2 sm:flex-row">
-            <select
-              value={method}
-              onChange={(e) => setMethod(e.target.value as typeof method)}
-              className="rounded-md border border-zinc-200 bg-white px-2.5 py-2 font-mono text-xs font-semibold text-zinc-900 sm:w-28 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-            >
-              {(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] as const).map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
-            <input
-              type="url"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://monority.dev/companion/latest.json"
-              required
-              className="min-w-0 flex-1 rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 font-mono text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-            />
-            <button
+            <div className="sm:w-28">
+              <Select
+                size="sm"
+                value={method}
+                onChange={(e) => setMethod(e.target.value as typeof method)}
+                options={['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => ({
+                  value: m,
+                  label: m,
+                }))}
+              />
+            </div>
+            <div className="min-w-0 flex-1">
+              <Input
+                size="sm"
+                type="url"
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                placeholder="https://monority.dev/companion/latest.json"
+                required
+                inputClassName="font-mono"
+              />
+            </div>
+            <Button
               type="submit"
-              disabled={testingHttp}
-              className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-zinc-900 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-45 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+              size="sm"
+              variant="primary"
+              loading={testingHttp}
+              iconLeading={<Send className="h-3.5 w-3.5" />}
             >
-              {testingHttp ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Send className="h-3.5 w-3.5" />
-              )}
-              <span>{testingHttp ? 'Envoi…' : 'Envoyer'}</span>
-            </button>
+              {testingHttp ? 'Envoi…' : 'Envoyer'}
+            </Button>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-                En-têtes (un par ligne, Clé: Valeur)
-              </label>
-              <textarea
-                value={rawHeaders}
-                onChange={(e) => setRawHeaders(e.target.value)}
-                rows={3}
-                className="mt-1 w-full rounded-md border border-zinc-200 bg-zinc-50 p-2.5 font-mono text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-                Corps de requête (POST / PUT / PATCH)
-              </label>
-              <textarea
-                value={body}
-                onChange={(e) => setBody(e.target.value)}
-                disabled={method === 'GET' || method === 'HEAD'}
-                rows={3}
-                placeholder='{"ping": true}'
-                className="mt-1 w-full rounded-md border border-zinc-200 bg-zinc-50 p-2.5 font-mono text-xs text-zinc-900 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-              />
-            </div>
+            <Textarea
+              label="En-têtes (un par ligne, Clé: Valeur)"
+              value={rawHeaders}
+              onChange={(e) => setRawHeaders(e.target.value)}
+              rows={3}
+              className="font-mono text-xs"
+            />
+            <Textarea
+              label="Corps de requête (POST / PUT / PATCH)"
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              disabled={method === 'GET' || method === 'HEAD'}
+              rows={3}
+              placeholder='{"ping": true}'
+              className="font-mono text-xs"
+            />
           </div>
         </form>
 
-        {httpError && (
-          <div className="mt-4 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
-            {httpError}
-          </div>
-        )}
+        {httpError && <Callout size="sm" tone="danger" description={httpError} />}
 
         {httpResult && (
-          <div className="mt-4 space-y-3 border-t border-zinc-200 pt-4 dark:border-zinc-800">
+          <div className="space-y-3 border-t border-[var(--mr-border-subtle)] pt-4">
             <div className="flex flex-wrap items-center gap-3 font-mono text-xs tabular-nums">
               <span
                 className={`font-semibold ${
@@ -390,46 +363,56 @@ export function OpsToolsView({
               >
                 HTTP {httpResult.status} {httpResult.statusText}
               </span>
-              <span className="text-zinc-400">·</span>
-              <span className="text-zinc-600 dark:text-zinc-300">{httpResult.latencyMs} ms</span>
+              <span className="text-[var(--mr-text-tertiary)]">·</span>
+              <span className="text-[var(--mr-text-primary)]">{httpResult.latencyMs} ms</span>
               {httpResult.redirects.length > 0 && (
                 <>
-                  <span className="text-zinc-400">·</span>
-                  <span className="text-zinc-500">
+                  <span className="text-[var(--mr-text-tertiary)]">·</span>
+                  <span className="text-[var(--mr-text-secondary)]">
                     {httpResult.redirects.length} redirection(s)
                   </span>
                 </>
               )}
-              <span className="truncate text-zinc-400">{httpResult.finalUrl}</span>
+              <span className="truncate text-[var(--mr-text-tertiary)]">{httpResult.finalUrl}</span>
             </div>
 
             <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-              <div className="max-h-60 overflow-auto rounded-md border border-zinc-200 bg-zinc-50 p-3 dark:border-zinc-800 dark:bg-zinc-950">
-                <p className="mb-1.5 text-[11px] font-semibold text-zinc-700 dark:text-zinc-300">
+              <div className="max-h-72 overflow-auto rounded-md border border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)] p-3">
+                <p className="mb-1.5 text-[11px] font-semibold text-[var(--mr-text-primary)]">
                   En-têtes de réponse
                 </p>
                 <dl className="space-y-1 font-mono text-[11px]">
                   {Object.entries(httpResult.headers).map(([k, v]) => (
                     <div key={k} className="break-all">
-                      <dt className="inline text-zinc-500">{k}: </dt>
-                      <dd className="inline text-zinc-800 dark:text-zinc-200">{v}</dd>
+                      <dt className="inline text-[var(--mr-text-tertiary)]">{k}: </dt>
+                      <dd className="inline text-[var(--mr-text-primary)]">{v}</dd>
                     </div>
                   ))}
                 </dl>
               </div>
 
-              <div className="max-h-60 overflow-auto rounded-md border border-zinc-200 bg-zinc-50 p-3 lg:col-span-2 dark:border-zinc-800 dark:bg-zinc-950">
-                <p className="mb-1.5 text-[11px] font-semibold text-zinc-700 dark:text-zinc-300">
+              <div className="max-h-72 overflow-auto rounded-md border border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)] p-3 lg:col-span-2">
+                <p className="mb-1.5 text-[11px] font-semibold text-[var(--mr-text-primary)]">
                   Corps de réponse {httpResult.truncated ? '(tronqué à 48 Ko)' : ''}
                 </p>
-                <pre className="whitespace-pre-wrap break-all font-mono text-[11px] text-zinc-800 dark:text-zinc-200">
-                  {httpResult.bodyPreview ? formatPreviewBody(httpResult.bodyPreview) : '(vide)'}
-                </pre>
+                {parsedJsonBody !== null ? (
+                  <JsonViewer
+                    data={parsedJsonBody}
+                    size="sm"
+                    searchable
+                    copyable
+                    defaultExpandDepth={2}
+                  />
+                ) : (
+                  <pre className="whitespace-pre-wrap break-all font-mono text-[11px] text-[var(--mr-text-primary)]">
+                    {httpResult.bodyPreview || '(vide)'}
+                  </pre>
+                )}
               </div>
             </div>
           </div>
         )}
-      </section>
+      </Card>
     </div>
   );
 }

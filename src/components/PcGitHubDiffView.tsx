@@ -1,0 +1,381 @@
+import { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowDownCircle,
+  ArrowUpCircle,
+  CheckCircle2,
+  ExternalLink,
+  FolderSearch,
+  HardDrive,
+  Laptop,
+  RefreshCw,
+} from 'lucide-react';
+import { Button } from '@monority/ui/button';
+import { Callout } from '@monority/ui/callout';
+import { Card } from '@monority/ui/card';
+import { EmptyState } from '@monority/ui/empty-state';
+import { SearchField } from '@monority/ui/search-field';
+import { SegmentedControl } from '@monority/ui/segmented-control';
+import { StatCard } from '@monority/ui/stat-card';
+import {
+  compareProjectLocalVsGitHub,
+  safeExternalUrl,
+  type PcGitHubStatus,
+} from '../lib/audit';
+import { formatRelativeDate } from '../lib/github';
+import type { EnvVarEntry, RepoEntry } from '../types';
+
+interface PcGitHubDiffViewProps {
+  projects: RepoEntry[];
+  envVars: EnvVarEntry[];
+  syncingIds: Set<string>;
+  syncingAll: boolean;
+  onSyncOne: (projectId: string) => void;
+  onSyncAll: () => void;
+  onOpenLocalScanner: (projectId?: string) => void;
+  onSelectProject: (projectId: string) => void;
+}
+
+type DiffFilter = 'all' | 'drift' | 'synced' | 'unscanned' | 'local_only';
+
+function statusMeta(status: PcGitHubStatus): {
+  toneClass: string;
+  icon: typeof CheckCircle2;
+} {
+  switch (status) {
+    case 'synced':
+      return { toneClass: 'text-emerald-600 dark:text-emerald-400', icon: CheckCircle2 };
+    case 'pc_behind':
+      return { toneClass: 'text-amber-600 dark:text-amber-400', icon: ArrowDownCircle };
+    case 'pc_ahead':
+      return { toneClass: 'text-sky-600 dark:text-sky-400', icon: ArrowUpCircle };
+    case 'local_only':
+      return { toneClass: 'text-[var(--mr-text-secondary)]', icon: HardDrive };
+    case 'github_unreleased':
+      return { toneClass: 'text-[var(--mr-text-secondary)]', icon: AlertTriangle };
+    default:
+      return { toneClass: 'text-[var(--mr-text-tertiary)]', icon: Laptop };
+  }
+}
+
+export function PcGitHubDiffView({
+  projects,
+  envVars,
+  syncingIds,
+  syncingAll,
+  onSyncOne,
+  onSyncAll,
+  onOpenLocalScanner,
+  onSelectProject,
+}: PcGitHubDiffViewProps) {
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<DiffFilter>('all');
+
+  const rows = useMemo(() => {
+    const rank: Record<PcGitHubStatus, number> = {
+      pc_behind: 0,
+      pc_ahead: 1,
+      not_scanned_locally: 2,
+      github_unreleased: 3,
+      local_only: 4,
+      synced: 5,
+    };
+
+    return projects
+      .map((project) => ({
+        project,
+        diff: compareProjectLocalVsGitHub(project, envVars),
+      }))
+      .sort((a, b) => rank[a.diff.status] - rank[b.diff.status]);
+  }, [projects, envVars]);
+
+  const counts = useMemo(() => {
+    let synced = 0;
+    let behind = 0;
+    let ahead = 0;
+    let unscanned = 0;
+    let localOnly = 0;
+
+    for (const r of rows) {
+      if (r.diff.status === 'synced') synced += 1;
+      else if (r.diff.status === 'pc_behind') behind += 1;
+      else if (r.diff.status === 'pc_ahead') ahead += 1;
+      else if (r.diff.status === 'local_only') localOnly += 1;
+      else unscanned += 1;
+    }
+    return { synced, behind, ahead, drift: behind + ahead, unscanned, localOnly };
+  }, [rows]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return rows.filter(({ project, diff }) => {
+      if (filter === 'drift' && diff.status !== 'pc_behind' && diff.status !== 'pc_ahead') {
+        return false;
+      }
+      if (filter === 'synced' && diff.status !== 'synced') return false;
+      if (
+        filter === 'unscanned' &&
+        diff.status !== 'not_scanned_locally' &&
+        diff.status !== 'github_unreleased'
+      ) {
+        return false;
+      }
+      if (filter === 'local_only' && diff.status !== 'local_only') return false;
+
+      if (!q) return true;
+      return (
+        project.name.toLowerCase().includes(q) ||
+        project.repo.toLowerCase().includes(q) ||
+        (project.localPath?.toLowerCase().includes(q) ?? false) ||
+        diff.label.toLowerCase().includes(q)
+      );
+    });
+  }, [rows, filter, query]);
+
+  return (
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="font-display text-2xl font-bold tracking-tight text-[var(--mr-text-primary)]">
+            Comparatif PC vs GitHub
+          </h1>
+          <p className="mt-1 text-sm text-[var(--mr-text-secondary)]">
+            Compare instantanément tes dossiers locaux (versions, dépendances, .env) face à tes dépôts GitHub.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="primary"
+            size="sm"
+            iconLeading={<FolderSearch className="h-3.5 w-3.5" />}
+            onClick={() => onOpenLocalScanner()}
+          >
+            Scanner un dossier PC
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            loading={syncingAll}
+            iconLeading={<RefreshCw className="h-3.5 w-3.5" />}
+            onClick={onSyncAll}
+          >
+            Sync GitHub
+          </Button>
+        </div>
+      </div>
+
+      {/* KPI Strip */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard
+          label="Synchronisés"
+          value={counts.synced}
+          description="PC = GitHub"
+          tone={counts.synced > 0 ? 'success' : 'neutral'}
+        />
+        <StatCard
+          label="PC en retard"
+          value={counts.behind}
+          description="git pull ou MAJ à faire"
+          tone={counts.behind > 0 ? 'warning' : 'neutral'}
+        />
+        <StatCard
+          label="PC en avance"
+          value={counts.ahead}
+          description="Release à publier"
+          tone={counts.ahead > 0 ? 'info' : 'neutral'}
+        />
+        <StatCard
+          label="À scanner sur PC"
+          value={counts.unscanned}
+          description={`${counts.localOnly} uniquement PC`}
+          tone="neutral"
+        />
+      </div>
+
+      {counts.unscanned > 0 && (
+        <Callout
+          size="sm"
+          tone="info"
+          title="Comment alimenter le côté PC ?"
+          description="Clique sur « Scanner » sur n’importe quelle ligne (ou glisse ton dossier projet dans le scanner) : Monority Hub lit localement package.json / Cargo.toml et tes .env sans rien envoyer en ligne, puis compare immédiatement avec GitHub."
+          actionLabel="Scanner un dossier"
+          onAction={() => onOpenLocalScanner()}
+        />
+      )}
+
+      {/* Filters & Search */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <SegmentedControl
+          size="sm"
+          value={filter}
+          onValueChange={(v) => setFilter(v as DiffFilter)}
+          options={[
+            { value: 'all', label: `Tous (${rows.length})` },
+            { value: 'drift', label: `Écarts (${counts.drift})` },
+            { value: 'synced', label: `Sync (${counts.synced})` },
+            { value: 'unscanned', label: `À scanner (${counts.unscanned})` },
+            { value: 'local_only', label: `PC seul (${counts.localOnly})` },
+          ]}
+        />
+        <div className="w-full sm:w-64">
+          <SearchField
+            size="sm"
+            clearable
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onClear={() => setQuery('')}
+            placeholder="Filtrer un projet ou dossier…"
+          />
+        </div>
+      </div>
+
+      {/* Comparison Table */}
+      <Card padding="none" className="overflow-hidden">
+        {filtered.length === 0 ? (
+          <div className="p-6">
+            <EmptyState
+              title="Aucun projet dans ce filtre"
+              description="Essaie un autre filtre ou scanne un dossier local pour l’ajouter au comparatif."
+              action={
+                <Button size="sm" variant="outline" onClick={() => setFilter('all')}>
+                  Afficher tous les projets
+                </Button>
+              }
+            />
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)] text-xs font-medium text-[var(--mr-text-secondary)]">
+                  <th className="px-4 py-2.5">Projet</th>
+                  <th className="px-4 py-2.5">Sur mon PC</th>
+                  <th className="px-4 py-2.5">Sur GitHub</th>
+                  <th className="px-4 py-2.5">Verdict</th>
+                  <th className="px-4 py-2.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--mr-border-subtle)]">
+                {filtered.map(({ project, diff }) => {
+                  const meta = statusMeta(diff.status);
+                  const Icon = meta.icon;
+                  const isSyncing = syncingIds.has(project.id);
+                  const ghUrl = project.repo
+                    ? safeExternalUrl(`https://github.com/${project.repo}`)
+                    : null;
+
+                  return (
+                    <tr
+                      key={project.id}
+                      className="transition-colors hover:bg-[var(--mr-bg-sunken)]"
+                    >
+                      <td className="px-4 py-3 align-top">
+                        <button
+                          type="button"
+                          onClick={() => onSelectProject(project.id)}
+                          className="text-left font-medium text-[var(--mr-text-primary)] hover:underline"
+                        >
+                          {project.name}
+                        </button>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--mr-text-tertiary)]">
+                          <span>{project.category}</span>
+                          {project.localPath && (
+                            <>
+                              <span>·</span>
+                              <span className="font-mono">{project.localPath}</span>
+                            </>
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="px-4 py-3 align-top">
+                        <div className="font-mono text-xs tabular-nums text-[var(--mr-text-primary)]">
+                          {diff.localVersion ?? 'Non détectée'}
+                        </div>
+                        <div className="mt-0.5 text-[11px] tabular-nums text-[var(--mr-text-secondary)]">
+                          {diff.localDepsCount} dép. · {diff.localEnvCount} .env
+                        </div>
+                        {project.localScannedAt && (
+                          <div className="mt-0.5 text-[11px] text-[var(--mr-text-tertiary)]">
+                            Scanné {formatRelativeDate(project.localScannedAt)}
+                          </div>
+                        )}
+                      </td>
+
+                      <td className="px-4 py-3 align-top">
+                        <div className="font-mono text-xs tabular-nums text-[var(--mr-text-primary)]">
+                          {diff.githubVersion ?? '—'}
+                        </div>
+                        {project.repo ? (
+                          <div className="mt-0.5 flex items-center gap-1 text-[11px] text-[var(--mr-text-secondary)]">
+                            <span className="font-mono">{project.repo}</span>
+                            {ghUrl && (
+                              <a
+                                href={ghUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-[var(--mr-text-tertiary)] hover:text-[var(--mr-text-primary)]"
+                                aria-label={`Ouvrir ${project.repo} sur GitHub`}
+                              >
+                                <ExternalLink className="h-3 w-3" />
+                              </a>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="mt-0.5 text-[11px] text-[var(--mr-text-tertiary)]">
+                            Aucun dépôt GitHub lié
+                          </div>
+                        )}
+                        {project.pushedAt && (
+                          <div className="mt-0.5 text-[11px] text-[var(--mr-text-tertiary)]">
+                            Push {formatRelativeDate(project.pushedAt)}
+                          </div>
+                        )}
+                      </td>
+
+                      <td className="px-4 py-3 align-top">
+                        <div className={`flex items-center gap-1.5 text-xs font-medium ${meta.toneClass}`}>
+                          <Icon className="h-3.5 w-3.5 shrink-0" />
+                          <span>{diff.label}</span>
+                        </div>
+                        <p className="mt-0.5 max-w-xs text-[11px] leading-relaxed text-[var(--mr-text-secondary)]">
+                          {diff.detail}
+                        </p>
+                      </td>
+
+                      <td className="px-4 py-3 text-right align-top">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            iconLeading={<FolderSearch className="h-3.5 w-3.5" />}
+                            onClick={() => onOpenLocalScanner(project.id)}
+                          >
+                            Scanner
+                          </Button>
+                          {project.repo && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              loading={isSyncing}
+                              iconLeading={<RefreshCw className="h-3.5 w-3.5" />}
+                              onClick={() => onSyncOne(project.id)}
+                              aria-label={`Synchroniser ${project.name} avec GitHub`}
+                              title="Synchroniser GitHub"
+                            />
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}

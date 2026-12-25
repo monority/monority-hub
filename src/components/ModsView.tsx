@@ -5,12 +5,18 @@ import {
   ExternalLink,
   Gamepad2,
   Layers,
-  Loader2,
   Plus,
   RefreshCw,
-  Search,
   Trash2,
 } from 'lucide-react';
+import { Button } from '@monority/ui/button';
+import { Callout } from '@monority/ui/callout';
+import { Card } from '@monority/ui/card';
+import { EmptyState } from '@monority/ui/empty-state';
+import { Input } from '@monority/ui/input';
+import { SearchField } from '@monority/ui/search-field';
+import { SegmentedControl } from '@monority/ui/segmented-control';
+import { Select } from '@monority/ui/select';
 import { computeModStatus, safeExternalUrl } from '../lib/audit';
 import { formatRelativeDate, parseGitHubRepo, pullGitHubUpdates } from '../lib/github';
 import {
@@ -38,6 +44,16 @@ const PLATFORMS: ModItem['platform'][] = [
   'Nexus',
   'Steam Workshop',
   'Local',
+];
+
+const PLATFORM_OPTIONS = PLATFORMS.map((p) => ({ value: p, label: p }));
+
+const LOADER_OPTIONS = [
+  { value: 'fabric', label: 'fabric' },
+  { value: 'neoforge', label: 'neoforge' },
+  { value: 'forge', label: 'forge' },
+  { value: 'quilt', label: 'quilt' },
+  { value: '', label: 'autre' },
 ];
 
 export function ModsView({
@@ -81,6 +97,26 @@ export function ModsView({
   const [packLoader, setPackLoader] = useState('fabric');
 
   const packMap = useMemo(() => new Map(modpacks.map((p) => [p.id, p])), [modpacks]);
+
+  const modpackSelectOptions = useMemo(
+    () => [
+      { value: '', label: 'Sans modpack' },
+      ...modpacks.map((p) => ({
+        value: p.id,
+        label: `${p.name} (${p.gameVersion} · ${p.loader})`,
+      })),
+    ],
+    [modpacks]
+  );
+
+  const packFilterOptions = useMemo(
+    () => [
+      { value: 'all', label: 'Tous les modpacks' },
+      ...modpacks.map((p) => ({ value: p.id, label: `${p.name} (${p.gameVersion})` })),
+      { value: '__none__', label: 'Hors modpack' },
+    ],
+    [modpacks]
+  );
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -241,54 +277,51 @@ export function ModsView({
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="font-display text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+          <h1 className="font-display text-2xl font-semibold tracking-tight text-[var(--mr-text-primary)]">
             Mods, Extensions & Modpacks
           </h1>
-          <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+          <p className="mt-1 text-sm text-[var(--mr-text-secondary)]">
             Regroupe tes mods par jeu/modpack et vérifie les nouvelles versions automatiquement via Modrinth v2 et GitHub.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={checkingAll || mods.length === 0}
+          <Button
+            variant="outline"
+            size="sm"
+            loading={checkingAll}
+            disabled={mods.length === 0}
+            iconLeading={<RefreshCw className="h-3.5 w-3.5" />}
             onClick={() => void handleCheckAll()}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${checkingAll ? 'animate-spin' : ''}`} />
-            <span>{checkingAll ? 'Vérification…' : 'Tout vérifier'}</span>
-          </button>
-          <button
-            type="button"
+            {checkingAll ? 'Vérification…' : 'Tout vérifier'}
+          </Button>
+          <Button
+            variant={showAddPack ? 'secondary' : 'outline'}
+            size="sm"
+            iconLeading={<Layers className="h-3.5 w-3.5" />}
             onClick={() => setShowAddPack((v) => !v)}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
           >
-            <Layers className="h-3.5 w-3.5" />
-            <span>Nouveau modpack</span>
-          </button>
-          <button
-            type="button"
+            Nouveau modpack
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            iconLeading={<Plus className="h-3.5 w-3.5" />}
             onClick={() => setShowAddMod((v) => !v)}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
           >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Ajouter un mod</span>
-          </button>
+            Ajouter un mod
+          </Button>
         </div>
       </div>
 
-      {notice && (
-        <div className="rounded-md border border-zinc-200 bg-white px-3.5 py-2 text-xs text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
-          {notice}
-        </div>
-      )}
+      {notice && <Callout size="sm" tone="info" description={notice} />}
 
       {/* Modpacks strip */}
       {(modpacks.length > 0 || showAddPack) && (
-        <section className="space-y-3 rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+        <Card padding="md">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
               Modpacks & profils ({modpacks.length})
             </h2>
           </div>
@@ -296,48 +329,46 @@ export function ModsView({
           {showAddPack && (
             <form
               onSubmit={handleAddPackSubmit}
-              className="grid grid-cols-1 gap-2.5 border-b border-zinc-200 pb-4 sm:grid-cols-5 dark:border-zinc-800"
+              className="grid grid-cols-1 gap-2.5 border-b border-[var(--mr-border-subtle)] pb-4 sm:grid-cols-5"
             >
-              <input
-                type="text"
-                value={packName}
-                onChange={(e) => setPackName(e.target.value)}
-                placeholder="Nom du modpack (ex. Survival Perf)"
-                required
-                className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 sm:col-span-2 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-              />
-              <input
-                type="text"
+              <div className="sm:col-span-2">
+                <Input
+                  size="sm"
+                  label="Nom du modpack"
+                  value={packName}
+                  onChange={(e) => setPackName(e.target.value)}
+                  placeholder="Ex. Survival Perf"
+                  required
+                />
+              </div>
+              <Input
+                size="sm"
+                label="Jeu"
                 value={packGame}
                 onChange={(e) => setPackGame(e.target.value)}
-                placeholder="Jeu (Minecraft)"
-                className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                placeholder="Minecraft"
               />
-              <input
-                type="text"
+              <Input
+                size="sm"
+                label="Version"
                 value={packGameVersion}
                 onChange={(e) => setPackGameVersion(e.target.value)}
-                placeholder="Version (1.21.4)"
-                className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                placeholder="1.21.4"
+                className="font-mono"
               />
-              <div className="flex gap-2">
-                <select
-                  value={packLoader}
-                  onChange={(e) => setPackLoader(e.target.value)}
-                  className="w-full rounded-md border border-zinc-200 bg-white px-2 py-1.5 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-                >
-                  <option value="fabric">fabric</option>
-                  <option value="neoforge">neoforge</option>
-                  <option value="forge">forge</option>
-                  <option value="quilt">quilt</option>
-                  <option value="">autre</option>
-                </select>
-                <button
-                  type="submit"
-                  className="shrink-0 rounded-md bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900"
-                >
+              <div className="flex items-end gap-2">
+                <div className="flex-1">
+                  <Select
+                    size="sm"
+                    label="Loader"
+                    value={packLoader}
+                    onChange={(e) => setPackLoader(e.target.value)}
+                    options={LOADER_OPTIONS}
+                  />
+                </div>
+                <Button type="submit" variant="primary" size="sm">
                   Créer
-                </button>
+                </Button>
               </div>
             </form>
           )}
@@ -352,8 +383,8 @@ export function ModsView({
                     key={pack.id}
                     className={`flex items-center justify-between rounded-md border px-3 py-2.5 text-xs transition-colors ${
                       active
-                        ? 'border-zinc-900 bg-zinc-50 dark:border-zinc-200 dark:bg-zinc-800/70'
-                        : 'border-zinc-200 hover:border-zinc-300 dark:border-zinc-800 dark:hover:border-zinc-700'
+                        ? 'border-[var(--mr-accent-solid)] bg-[var(--mr-bg-sunken)]'
+                        : 'border-[var(--mr-border-subtle)] hover:border-[var(--mr-border-default)]'
                     }`}
                   >
                     <button
@@ -361,44 +392,50 @@ export function ModsView({
                       onClick={() => setPackFilter(active ? 'all' : pack.id)}
                       className="min-w-0 flex-1 text-left"
                     >
-                      <p className="truncate font-medium text-zinc-900 dark:text-zinc-100">
+                      <p className="truncate font-medium text-[var(--mr-text-primary)]">
                         {pack.name}
                       </p>
-                      <p className="mt-0.5 font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+                      <p className="mt-0.5 font-mono text-[11px] tabular-nums text-[var(--mr-text-tertiary)]">
                         {pack.game} {pack.gameVersion} · {pack.loader || 'standard'} · {count} mod
                         {count > 1 ? 's' : ''}
                       </p>
                     </button>
-                    <button
-                      type="button"
+                    <Button
+                      variant="ghost"
+                      tone="danger"
+                      size="sm"
+                      iconOnly
+                      aria-label="Supprimer ce modpack"
+                      title="Supprimer ce modpack"
                       onClick={() => {
                         if (packFilter === pack.id) setPackFilter('all');
                         onDeleteModpack(pack.id);
                       }}
-                      className="ml-2 rounded p-1 text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400"
-                      title="Supprimer ce modpack"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                      iconLeading={<Trash2 className="h-3.5 w-3.5" />}
+                    />
                   </div>
                 );
               })}
             </div>
           )}
-        </section>
+        </Card>
       )}
 
       {/* Add mod panel (with live Modrinth search) */}
       {showAddMod && (
-        <div className="space-y-4 rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+        <Card padding="md">
           {/* Quick Modrinth lookup */}
-          <div className="flex flex-col gap-2 border-b border-zinc-200 pb-3 sm:flex-row sm:items-center dark:border-zinc-800">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
-              <input
-                type="text"
+          <div className="flex flex-col gap-2 border-b border-[var(--mr-border-subtle)] pb-3 sm:flex-row sm:items-center">
+            <div className="flex-1">
+              <SearchField
+                size="sm"
                 value={mrQuery}
                 onChange={(e) => setMrQuery(e.target.value)}
+                onClear={() => {
+                  setMrQuery('');
+                  setMrHits([]);
+                }}
+                clearable
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
@@ -406,18 +443,16 @@ export function ModsView({
                   }
                 }}
                 placeholder="Rechercher directement sur Modrinth (ex. sodium, lithium, iris)…"
-                className="w-full rounded-md border border-zinc-200 bg-zinc-50 py-1.5 pr-3 pl-8 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
               />
             </div>
-            <button
-              type="button"
-              disabled={mrSearching}
+            <Button
+              variant="outline"
+              size="sm"
+              loading={mrSearching}
               onClick={() => void handleSearchModrinth()}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-zinc-200 px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
             >
-              {mrSearching && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              <span>Chercher sur Modrinth</span>
-            </button>
+              Chercher sur Modrinth
+            </Button>
           </div>
 
           {mrHits.length > 0 && (
@@ -427,13 +462,15 @@ export function ModsView({
                   key={hit.slug}
                   type="button"
                   onClick={() => void handlePickModrinthHit(hit)}
-                  className="rounded-md border border-zinc-200 px-3 py-2 text-left transition-colors hover:bg-zinc-50 dark:border-zinc-800 dark:hover:bg-zinc-800/60"
+                  className="rounded-md border border-[var(--mr-border-subtle)] px-3 py-2 text-left transition-colors hover:bg-[var(--mr-bg-sunken)]"
                 >
-                  <p className="text-xs font-medium text-zinc-900 dark:text-zinc-100">
+                  <p className="text-xs font-medium text-[var(--mr-text-primary)]">
                     {hit.title}{' '}
-                    <span className="font-mono text-[11px] text-zinc-400">({hit.slug})</span>
+                    <span className="font-mono text-[11px] text-[var(--mr-text-tertiary)]">
+                      ({hit.slug})
+                    </span>
                   </p>
-                  <p className="mt-0.5 line-clamp-1 text-[11px] text-zinc-500 dark:text-zinc-400">
+                  <p className="mt-0.5 line-clamp-1 text-[11px] text-[var(--mr-text-secondary)]">
                     {hit.description}
                   </p>
                 </button>
@@ -442,159 +479,157 @@ export function ModsView({
           )}
 
           <form onSubmit={handleAddModSubmit} className="grid grid-cols-1 gap-3 sm:grid-cols-6">
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Nom du mod ou extension"
-              required
-              className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 sm:col-span-2 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-            />
-            <input
-              type="text"
+            <div className="sm:col-span-2">
+              <Input
+                size="sm"
+                label="Nom"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Nom du mod ou extension"
+                required
+              />
+            </div>
+            <Input
+              size="sm"
+              label="Jeu / hôte"
               value={gameOrHost}
               onChange={(e) => setGameOrHost(e.target.value)}
-              placeholder="Jeu / hôte (Minecraft, VS Code…)"
-              className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 sm:col-span-1 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+              placeholder="Minecraft, VS Code…"
             />
-            <select
+            <Select
+              size="sm"
+              label="Plateforme"
               value={platform}
               onChange={(e) => setPlatform(e.target.value as ModItem['platform'])}
-              className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-            >
-              {PLATFORMS.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
-            <select
-              value={modpackId}
-              onChange={(e) => setModpackId(e.target.value)}
-              className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 sm:col-span-2 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-            >
-              <option value="">Sans modpack</option>
-              {modpacks.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ({p.gameVersion} · {p.loader})
-                </option>
-              ))}
-            </select>
-
-            <input
-              type="text"
-              value={modrinthSlug}
-              onChange={(e) => setModrinthSlug(e.target.value)}
-              placeholder="Slug Modrinth (optionnel)"
-              className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-xs text-zinc-900 sm:col-span-2 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+              options={PLATFORM_OPTIONS}
             />
-            <input
-              type="text"
+            <div className="sm:col-span-2">
+              <Select
+                size="sm"
+                label="Modpack"
+                value={modpackId}
+                onChange={(e) => setModpackId(e.target.value)}
+                options={modpackSelectOptions}
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <Input
+                size="sm"
+                label="Slug Modrinth"
+                value={modrinthSlug}
+                onChange={(e) => setModrinthSlug(e.target.value)}
+                placeholder="Optionnel (ex. sodium)"
+                className="font-mono"
+              />
+            </div>
+            <Input
+              size="sm"
+              label="Installée"
               value={installedVersion}
               onChange={(e) => setInstalledVersion(e.target.value)}
-              placeholder="Version installée"
-              className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+              placeholder="1.0.0"
+              className="font-mono"
             />
-            <input
-              type="text"
+            <Input
+              size="sm"
+              label="Dernière"
               value={latestVersion}
               onChange={(e) => setLatestVersion(e.target.value)}
-              placeholder="Dernière version"
-              className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+              placeholder="1.0.0"
+              className="font-mono"
             />
-            <input
-              type="url"
-              value={sourceUrl}
-              onChange={(e) => setSourceUrl(e.target.value)}
-              placeholder="URL Modrinth / GitHub / Nexus"
-              className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-xs text-zinc-900 sm:col-span-2 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-            />
+            <div className="sm:col-span-2">
+              <Input
+                size="sm"
+                type="url"
+                label="URL source"
+                value={sourceUrl}
+                onChange={(e) => setSourceUrl(e.target.value)}
+                placeholder="https://modrinth.com/mod/..."
+                className="font-mono"
+              />
+            </div>
 
-            <input
-              type="text"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Notes (dépendances, config…)"
-              className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 sm:col-span-5 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-            />
-            <button
-              type="submit"
-              className="rounded-md bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
-            >
-              Enregistrer
-            </button>
+            <div className="sm:col-span-5">
+              <Input
+                size="sm"
+                label="Notes"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Dépendances, config…"
+              />
+            </div>
+            <div className="flex items-end">
+              <Button type="submit" variant="primary" size="sm" fullWidth>
+                Enregistrer
+              </Button>
+            </div>
           </form>
-        </div>
+        </Card>
       )}
 
       {/* Filters */}
-      <div className="flex flex-col gap-3 rounded-lg border border-zinc-200 bg-white p-3.5 sm:flex-row sm:items-center sm:justify-between dark:border-zinc-800 dark:bg-zinc-900">
-        <div className="flex flex-1 flex-wrap items-center gap-2">
-          <div className="relative min-w-[190px] flex-1 sm:max-w-xs">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filtrer les mods…"
-              className="w-full rounded-md border border-zinc-200 bg-white py-1.5 pr-3 pl-8 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-            />
+      <Card padding="sm">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-1 flex-wrap items-center gap-2">
+            <div className="min-w-[200px] flex-1 sm:max-w-xs">
+              <SearchField
+                size="sm"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onClear={() => setSearch('')}
+                clearable
+                placeholder="Filtrer les mods…"
+              />
+            </div>
+            <div className="w-48">
+              <Select
+                size="sm"
+                value={packFilter}
+                onChange={(e) => setPackFilter(e.target.value)}
+                options={packFilterOptions}
+              />
+            </div>
           </div>
-          <select
-            value={packFilter}
-            onChange={(e) => setPackFilter(e.target.value)}
-            className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-800 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
-          >
-            <option value="all">Tous les modpacks</option>
-            {modpacks.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} ({p.gameVersion})
-              </option>
-            ))}
-            <option value="__none__">Hors modpack</option>
-          </select>
-        </div>
 
-        <div className="inline-flex rounded-md border border-zinc-200 bg-zinc-100 p-0.5 dark:border-zinc-800 dark:bg-zinc-950">
-          {(
-            [
-              ['all', `Tout (${mods.length})`],
-              ['update', 'MAJ dispo'],
-              ['ok', 'À jour'],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setStatusFilter(id)}
-              className={`whitespace-nowrap rounded px-2.5 py-1 text-xs font-medium ${
-                statusFilter === id
-                  ? 'bg-white text-zinc-900 shadow-xs dark:bg-zinc-800 dark:text-zinc-100'
-                  : 'text-zinc-600 dark:text-zinc-400'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+          <SegmentedControl
+            size="sm"
+            value={statusFilter}
+            onValueChange={(v) => setStatusFilter(v as 'all' | 'update' | 'ok')}
+            options={[
+              { value: 'all', label: `Tout (${mods.length})` },
+              { value: 'update', label: 'MAJ dispo' },
+              { value: 'ok', label: 'À jour' },
+            ]}
+          />
         </div>
-      </div>
+      </Card>
 
       {/* Mods table */}
-      <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+      <Card padding="none" className="overflow-hidden">
         {filtered.length === 0 ? (
-          <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
-            <Gamepad2 className="h-6 w-6 text-zinc-400" />
-            <p className="mt-2 text-sm font-medium text-zinc-900 dark:text-zinc-100">
-              {mods.length === 0 ? 'Aucun mod suivi pour le moment' : 'Aucun mod pour ce filtre'}
-            </p>
-            <p className="mt-1 max-w-md text-xs text-zinc-500 dark:text-zinc-400">
-              Crée un modpack ou ajoute un mod Modrinth / GitHub pour activer la vérification automatique de version et de compatibilité.
-            </p>
-          </div>
+          <EmptyState
+            icon={<Gamepad2 className="h-5 w-5" />}
+            title={mods.length === 0 ? 'Aucun mod suivi pour le moment' : 'Aucun mod pour ce filtre'}
+            description="Crée un modpack ou ajoute un mod Modrinth / GitHub pour activer la vérification automatique de version et de compatibilité."
+            action={
+              mods.length === 0 ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  iconLeading={<Plus className="h-3.5 w-3.5" />}
+                  onClick={() => setShowAddMod(true)}
+                >
+                  Ajouter un mod
+                </Button>
+              ) : undefined
+            }
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-zinc-200 text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+              <thead className="border-b border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)] text-[var(--mr-text-tertiary)]">
                 <tr>
                   <th className="px-4 py-2.5 font-medium">Mod & Modpack</th>
                   <th className="px-4 py-2.5 font-medium">Installée</th>
@@ -603,7 +638,7 @@ export function ModsView({
                   <th className="px-4 py-2.5 text-right font-medium">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+              <tbody className="divide-y divide-[var(--mr-border-subtle)]">
                 {filtered.map((mod) => {
                   const status = computeModStatus(mod);
                   const pack = mod.modpackId ? packMap.get(mod.modpackId) : undefined;
@@ -615,10 +650,10 @@ export function ModsView({
                   const checking = checkingId === mod.id;
 
                   return (
-                    <tr key={mod.id} className="hover:bg-zinc-50/70 dark:hover:bg-zinc-800/40">
+                    <tr key={mod.id} className="hover:bg-[var(--mr-bg-sunken)]">
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-1.5">
-                          <span className="font-medium text-zinc-900 dark:text-zinc-100">
+                          <span className="font-medium text-[var(--mr-text-primary)]">
                             {mod.name}
                           </span>
                           {safeHref && (
@@ -626,13 +661,13 @@ export function ModsView({
                               href={safeHref}
                               target="_blank"
                               rel="noreferrer"
-                              className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                              className="text-[var(--mr-text-tertiary)] hover:text-[var(--mr-text-primary)]"
                             >
                               <ExternalLink className="h-3 w-3" />
                             </a>
                           )}
                         </div>
-                        <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                        <p className="text-[11px] text-[var(--mr-text-tertiary)]">
                           {mod.gameOrHost} · {mod.platform}
                           {pack ? ` · ${pack.name} (${pack.gameVersion})` : ''}
                         </p>
@@ -644,7 +679,7 @@ export function ModsView({
                           onChange={(e) =>
                             onUpdateMod(mod.id, { installedVersion: e.target.value })
                           }
-                          className="w-28 rounded border border-zinc-200 bg-transparent px-2 py-1 font-mono text-xs tabular-nums text-zinc-900 dark:border-zinc-700 dark:text-zinc-100"
+                          className="w-28 rounded border border-[var(--mr-border-control)] bg-transparent px-2 py-1 font-mono text-xs tabular-nums text-[var(--mr-text-primary)] focus:bg-[var(--mr-bg-surface)] focus:outline-none"
                         />
                       </td>
                       <td className="px-4 py-3">
@@ -652,7 +687,7 @@ export function ModsView({
                           type="text"
                           value={mod.latestVersion}
                           onChange={(e) => onUpdateMod(mod.id, { latestVersion: e.target.value })}
-                          className="w-28 rounded border border-zinc-200 bg-transparent px-2 py-1 font-mono text-xs tabular-nums text-zinc-900 dark:border-zinc-700 dark:text-zinc-100"
+                          className="w-28 rounded border border-[var(--mr-border-control)] bg-transparent px-2 py-1 font-mono text-xs tabular-nums text-[var(--mr-text-primary)] focus:bg-[var(--mr-bg-surface)] focus:outline-none"
                         />
                       </td>
                       <td className="px-4 py-3">
@@ -662,7 +697,7 @@ export function ModsView({
                               ? 'text-amber-600 dark:text-amber-400'
                               : status === 'up_to_date'
                                 ? 'text-emerald-600 dark:text-emerald-400'
-                                : 'text-zinc-500 dark:text-zinc-400'
+                                : 'text-[var(--mr-text-tertiary)]'
                           }`}
                         >
                           {status === 'update_available'
@@ -678,7 +713,7 @@ export function ModsView({
                           </p>
                         )}
                         {mod.lastCheckedAt && (
-                          <p className="text-[11px] text-zinc-400">
+                          <p className="text-[11px] text-[var(--mr-text-tertiary)]">
                             Vérifié {formatRelativeDate(mod.lastCheckedAt)}
                           </p>
                         )}
@@ -686,38 +721,38 @@ export function ModsView({
                       <td className="px-4 py-3 text-right">
                         <div className="inline-flex items-center gap-1">
                           {status === 'update_available' && (
-                            <button
-                              type="button"
+                            <Button
+                              variant="outline"
+                              tone="success"
+                              size="sm"
+                              iconLeading={<Check className="h-3 w-3" />}
                               onClick={() =>
                                 onUpdateMod(mod.id, { installedVersion: mod.latestVersion })
                               }
-                              className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300"
                             >
-                              <Check className="h-3 w-3" />
-                              <span>MAJ faite</span>
-                            </button>
+                              MAJ faite
+                            </Button>
                           )}
-                          <button
-                            type="button"
-                            disabled={checking}
-                            onClick={() => void handleCheckOne(mod)}
-                            className="rounded p-1 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            iconOnly
+                            loading={checking}
+                            aria-label="Vérifier sur Modrinth / GitHub"
                             title="Vérifier sur Modrinth / GitHub"
-                          >
-                            {checking ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <RefreshCw className="h-3.5 w-3.5" />
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteMod(mod.id)}
-                            className="rounded p-1 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
+                            onClick={() => void handleCheckOne(mod)}
+                            iconLeading={<RefreshCw className="h-3.5 w-3.5" />}
+                          />
+                          <Button
+                            variant="ghost"
+                            tone="danger"
+                            size="sm"
+                            iconOnly
+                            aria-label="Supprimer"
                             title="Supprimer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                            onClick={() => onDeleteMod(mod.id)}
+                            iconLeading={<Trash2 className="h-3.5 w-3.5" />}
+                          />
                         </div>
                       </td>
                     </tr>
@@ -727,7 +762,7 @@ export function ModsView({
             </table>
           </div>
         )}
-      </div>
+      </Card>
     </div>
   );
 }

@@ -543,3 +543,142 @@ export function daysUntil(isoDate?: string): number | null {
   now.setHours(0, 0, 0, 0);
   return Math.round((target.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
 }
+
+export type PcGitHubStatus =
+  | 'synced'
+  | 'pc_behind'
+  | 'pc_ahead'
+  | 'local_only'
+  | 'not_scanned_locally'
+  | 'github_unreleased';
+
+export interface PcGitHubComparison {
+  status: PcGitHubStatus;
+  label: string;
+  detail: string;
+  localVersion: string | null;
+  githubVersion: string | null;
+  hasLocalData: boolean;
+  hasGitHubRepo: boolean;
+  localEnvCount: number;
+  localDepsCount: number;
+}
+
+export function compareProjectLocalVsGitHub(
+  project: RepoEntry,
+  envVars: EnvVarEntry[]
+): PcGitHubComparison {
+  const localVersion =
+    project.installedVersion && project.installedVersion !== '—'
+      ? project.installedVersion.trim()
+      : null;
+  const githubVersion =
+    project.latestVersion && project.latestVersion !== '—'
+      ? project.latestVersion.trim()
+      : null;
+  const hasLocalData = Boolean(localVersion || project.localPath || project.localScannedAt);
+  const hasGitHubRepo = Boolean(project.repo && project.repo.trim().length > 0);
+  const localEnvCount = envVars.filter((e) => e.projectId === project.id).length;
+  const localDepsCount = project.localDepsCount ?? project.dependencies?.length ?? 0;
+
+  if (!hasGitHubRepo) {
+    return {
+      status: 'local_only',
+      label: 'Uniquement sur PC',
+      detail: project.localPath
+        ? `Dossier local ${project.localPath} sans dépôt GitHub lié.`
+        : 'Projet suivi en local uniquement (aucun dépôt GitHub associé).',
+      localVersion,
+      githubVersion,
+      hasLocalData,
+      hasGitHubRepo,
+      localEnvCount,
+      localDepsCount,
+    };
+  }
+
+  if (!localVersion && !project.localScannedAt) {
+    return {
+      status: 'not_scanned_locally',
+      label: 'Non scanné sur PC',
+      detail: 'Scanne le dossier local du projet pour comparer sa version et ses fichiers .env avec GitHub.',
+      localVersion,
+      githubVersion,
+      hasLocalData,
+      hasGitHubRepo,
+      localEnvCount,
+      localDepsCount,
+    };
+  }
+
+  if (!githubVersion) {
+    return {
+      status: 'github_unreleased',
+      label: 'Sans release GitHub',
+      detail: project.syncError
+        ? `GitHub inaccessible (${project.syncError}).`
+        : 'Aucune release ou version publiée détectée sur GitHub.',
+      localVersion,
+      githubVersion,
+      hasLocalData,
+      hasGitHubRepo,
+      localEnvCount,
+      localDepsCount,
+    };
+  }
+
+  if (!localVersion) {
+    return {
+      status: 'not_scanned_locally',
+      label: 'Version PC inconnue',
+      detail: `Dossier scanné mais sans numéro de version détecté (GitHub : ${githubVersion}).`,
+      localVersion,
+      githubVersion,
+      hasLocalData,
+      hasGitHubRepo,
+      localEnvCount,
+      localDepsCount,
+    };
+  }
+
+  if (isRemoteVersionNewer(localVersion, githubVersion)) {
+    return {
+      status: 'pc_behind',
+      label: 'PC en retard',
+      detail: `Ton PC est en ${localVersion} alors que GitHub affiche ${githubVersion} (git pull ou MAJ requise).`,
+      localVersion,
+      githubVersion,
+      hasLocalData,
+      hasGitHubRepo,
+      localEnvCount,
+      localDepsCount,
+    };
+  }
+
+  if (isRemoteVersionNewer(githubVersion, localVersion)) {
+    return {
+      status: 'pc_ahead',
+      label: 'PC en avance',
+      detail: `Ton PC est en ${localVersion} devant GitHub (${githubVersion}) — release à publier.`,
+      localVersion,
+      githubVersion,
+      hasLocalData,
+      hasGitHubRepo,
+      localEnvCount,
+      localDepsCount,
+    };
+  }
+
+  return {
+    status: 'synced',
+    label: 'Synchronisé',
+    detail: `Version identique sur ton PC et sur GitHub (${localVersion}).`,
+    localVersion,
+    githubVersion,
+    hasLocalData,
+    hasGitHubRepo,
+    localEnvCount,
+    localDepsCount,
+  };
+}
+

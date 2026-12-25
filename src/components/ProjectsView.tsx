@@ -3,15 +3,26 @@ import {
   ExternalLink,
   FolderGit2,
   FolderSearch,
-  Loader2,
+  Laptop,
   Package,
   Pin,
   Plus,
   RefreshCw,
-  Search,
   Trash2,
 } from 'lucide-react';
-import { computeProjectHealth, safeExternalUrl } from '../lib/audit';
+import { Button } from '@monority/ui/button';
+import { Card } from '@monority/ui/card';
+import { EmptyState } from '@monority/ui/empty-state';
+import { Input } from '@monority/ui/input';
+import { SearchField } from '@monority/ui/search-field';
+import { SegmentedControl } from '@monority/ui/segmented-control';
+import { Select } from '@monority/ui/select';
+import { Textarea } from '@monority/ui/textarea';
+import {
+  compareProjectLocalVsGitHub,
+  computeProjectHealth,
+  safeExternalUrl,
+} from '../lib/audit';
 import { formatRelativeDate } from '../lib/github';
 import type {
   ActiveSection,
@@ -108,6 +119,7 @@ export function ProjectsView({
       projects.map((p) => ({
         project: p,
         health: computeProjectHealth(p, envVars),
+        pcDiff: compareProjectLocalVsGitHub(p, envVars),
       })),
     [projects, envVars]
   );
@@ -157,274 +169,269 @@ export function ProjectsView({
     setAddMode('none');
   };
 
+  const categoryOptions = Object.entries(CATEGORY_LABELS).map(([value, label]) => ({
+    value,
+    label,
+  }));
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
-            Projets & Dépôts
+          <h1 className="font-display text-2xl font-bold tracking-tight text-[var(--mr-text-primary)]">
+            Mes projets
           </h1>
-          <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-            Suivi centralisé de tes apps, librairies, outils et sites — versions locales vs GitHub, dépendances et fichiers{' '}
+          <p className="mt-1 text-sm text-[var(--mr-text-secondary)]">
+            Suivi centralisé de tes apps, librairies, outils et sites — versions PC vs GitHub, dépendances et{' '}
             <code className="font-mono text-xs">.env</code>.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            disabled={scanningAccount}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <Button
+            size="sm"
+            variant="outline"
+            iconLeading={<Laptop className="h-3.5 w-3.5" />}
+            onClick={() => onNavigate('pc-sync')}
+          >
+            PC vs GitHub
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            loading={scanningAccount}
+            iconLeading={<FolderGit2 className="h-3.5 w-3.5" />}
             onClick={onScanAccount}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#11141B] text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-45 whitespace-nowrap cursor-pointer"
           >
-            {scanningAccount ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FolderGit2 className="w-3.5 h-3.5" />}
-            <span>Scanner @{owner || 'monority'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setAddMode((m) => (m === 'github' ? 'none' : 'github'))}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 whitespace-nowrap cursor-pointer"
+            Scanner @{owner || 'monority'}
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            iconLeading={<Plus className="h-3.5 w-3.5" />}
+            onClick={() => setAddMode((m) => (m === 'none' ? 'github' : 'none'))}
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Ajouter</span>
-          </button>
+            Ajouter
+          </Button>
         </div>
       </div>
 
       {/* Add Drawer */}
       {addMode !== 'none' && (
-        <section className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#11141B] p-5 space-y-4">
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex items-center gap-1 p-1 rounded-lg bg-zinc-100 dark:bg-zinc-900">
-              <button
-                type="button"
-                onClick={() => setAddMode('github')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                  addMode === 'github'
-                    ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-zinc-50'
-                    : 'text-zinc-600 dark:text-zinc-400'
-                }`}
-              >
-                Depuis GitHub
-              </button>
-              <button
-                type="button"
-                onClick={() => setAddMode('manual')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                  addMode === 'manual'
-                    ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-zinc-50'
-                    : 'text-zinc-600 dark:text-zinc-400'
-                }`}
-              >
-                Projet local / privé
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => setAddMode('none')}
-              className="text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
-            >
+        <Card padding="md">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <SegmentedControl
+              size="sm"
+              value={addMode}
+              onValueChange={(v) => setAddMode(v as 'github' | 'manual')}
+              options={[
+                { value: 'github', label: 'Depuis GitHub' },
+                { value: 'manual', label: 'Projet local / privé' },
+              ]}
+            />
+            <Button size="sm" variant="ghost" onClick={() => setAddMode('none')}>
               Fermer
-            </button>
+            </Button>
           </div>
 
           {addMode === 'github' ? (
-            <form onSubmit={handleSubmitGitHub} className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-              <input
-                type="text"
-                value={ghInput}
-                onChange={(e) => setGhInput(e.target.value)}
-                placeholder="owner/depot ou URL GitHub (ex: monority/mon-outil)"
-                className="sm:col-span-7 px-3 py-2 text-sm font-mono rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
-              />
-              <select
-                value={ghCat}
-                onChange={(e) => setGhCat(e.target.value as ItemCategory)}
-                className="sm:col-span-3 px-3 py-2 text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
-              >
-                {Object.entries(CATEGORY_LABELS).map(([k, label]) => (
-                  <option key={k} value={k}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="submit"
-                disabled={addingRepo || !ghInput.trim()}
-                className="sm:col-span-2 inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-zinc-950 dark:bg-zinc-100 text-white dark:text-zinc-950 disabled:opacity-45 cursor-pointer"
-              >
-                {addingRepo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Importer'}
-              </button>
+            <form onSubmit={(e) => void handleSubmitGitHub(e)} className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+              <div className="sm:col-span-7">
+                <Input
+                  size="sm"
+                  value={ghInput}
+                  onChange={(e) => setGhInput(e.target.value)}
+                  placeholder="owner/depot ou URL GitHub (ex: monority/mon-outil)"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <Select
+                  size="sm"
+                  value={ghCat}
+                  onChange={(e) => setGhCat(e.target.value as ItemCategory)}
+                  options={categoryOptions}
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  fullWidth
+                  loading={addingRepo}
+                  disabled={addingRepo || !ghInput.trim()}
+                >
+                  Importer
+                </Button>
+              </div>
             </form>
           ) : (
-            <form onSubmit={handleSubmitManual} className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-              <input
-                type="text"
-                required
-                value={mName}
-                onChange={(e) => setMName(e.target.value)}
-                placeholder="Nom du projet"
-                className="sm:col-span-4 px-3 py-2 text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
-              />
-              <select
-                value={mCat}
-                onChange={(e) => setMCat(e.target.value as ItemCategory)}
-                className="sm:col-span-2 px-3 py-2 text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
-              >
-                {Object.entries(CATEGORY_LABELS).map(([k, label]) => (
-                  <option key={k} value={k}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="text"
-                value={mInstalled}
-                onChange={(e) => setMInstalled(e.target.value)}
-                placeholder="Version locale (ex: v1.0.0)"
-                className="sm:col-span-3 px-3 py-2 text-xs font-mono rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
-              />
-              <input
-                type="text"
-                value={mLatest}
-                onChange={(e) => setMLatest(e.target.value)}
-                placeholder="Version cible (ex: v1.0.0)"
-                className="sm:col-span-3 px-3 py-2 text-xs font-mono rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
-              />
-              <input
-                type="text"
-                value={mSummary}
-                onChange={(e) => setMSummary(e.target.value)}
-                placeholder="Courte description"
-                className="sm:col-span-5 px-3 py-2 text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
-              />
-              <input
-                type="text"
-                value={mLocalPath}
-                onChange={(e) => setMLocalPath(e.target.value)}
-                placeholder="Chemin local (ex: C:\Dev\mon-projet)"
-                className="sm:col-span-3 px-3 py-2 text-xs font-mono rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
-              />
-              <input
-                type="text"
-                value={mHomepage}
-                onChange={(e) => setMHomepage(e.target.value)}
-                placeholder="URL (optionnel)"
-                className="sm:col-span-2 px-3 py-2 text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
-              />
-              <button
-                type="submit"
-                className="sm:col-span-2 px-4 py-2 text-xs font-medium rounded-lg bg-zinc-950 dark:bg-zinc-100 text-white dark:text-zinc-950 cursor-pointer"
-              >
-                Créer
-              </button>
+            <form onSubmit={handleSubmitManual} className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+              <div className="sm:col-span-4">
+                <Input
+                  size="sm"
+                  required
+                  value={mName}
+                  onChange={(e) => setMName(e.target.value)}
+                  placeholder="Nom du projet"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <Select
+                  size="sm"
+                  value={mCat}
+                  onChange={(e) => setMCat(e.target.value as ItemCategory)}
+                  options={categoryOptions}
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <Input
+                  size="sm"
+                  value={mInstalled}
+                  onChange={(e) => setMInstalled(e.target.value)}
+                  placeholder="Version PC (ex: v1.0.0)"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <Input
+                  size="sm"
+                  value={mLatest}
+                  onChange={(e) => setMLatest(e.target.value)}
+                  placeholder="Version cible (ex: v1.0.0)"
+                />
+              </div>
+              <div className="sm:col-span-5">
+                <Input
+                  size="sm"
+                  value={mSummary}
+                  onChange={(e) => setMSummary(e.target.value)}
+                  placeholder="Courte description"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <Input
+                  size="sm"
+                  value={mLocalPath}
+                  onChange={(e) => setMLocalPath(e.target.value)}
+                  placeholder="Chemin PC (ex: C:\Dev\projet)"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <Input
+                  size="sm"
+                  value={mHomepage}
+                  onChange={(e) => setMHomepage(e.target.value)}
+                  placeholder="URL (optionnel)"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <Button type="submit" variant="primary" size="sm" fullWidth>
+                  Créer
+                </Button>
+              </div>
             </form>
           )}
-        </section>
+        </Card>
       )}
 
-      {/* Search & Segmented Filters */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
-          <input
-            type="text"
+      {/* Search & Filters */}
+      <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
+        <div className="w-full max-w-md flex-1">
+          <SearchField
+            size="sm"
+            clearable
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Rechercher un projet, un dépôt..."
-            className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#11141B] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400"
+            onClear={() => setSearch('')}
+            placeholder="Rechercher un projet, un dépôt…"
           />
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-0.5 p-1 rounded-lg bg-zinc-100 dark:bg-zinc-900">
-            {(['all', 'app', 'library', 'tool', 'site'] as const).map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setCatFilter(cat)}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  catFilter === cat
-                    ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-zinc-50'
-                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200'
-                }`}
-              >
-                {cat === 'all' ? 'Tout' : CATEGORY_LABELS[cat]}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            size="sm"
+            value={catFilter}
+            onValueChange={(v) => setCatFilter(v as 'all' | ItemCategory)}
+            options={[
+              { value: 'all', label: 'Tout' },
+              { value: 'app', label: 'App' },
+              { value: 'library', label: 'Librairie' },
+              { value: 'tool', label: 'Outil' },
+              { value: 'site', label: 'Site' },
+            ]}
+          />
 
-          <select
+          <Select
+            size="sm"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as 'all' | HealthStatus)}
             aria-label="Filtrer par état"
-            className="px-2.5 py-1.5 text-xs rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#11141B] text-zinc-700 dark:text-zinc-300"
-          >
-            <option value="all">Tous les états</option>
-            <option value="up_to_date">À jour</option>
-            <option value="update_available">MAJ dispo</option>
-            <option value="attention">À vérifier</option>
-            <option value="unknown">Non vérifié</option>
-          </select>
+            options={[
+              { value: 'all', label: 'Tous les états' },
+              { value: 'up_to_date', label: 'À jour' },
+              { value: 'update_available', label: 'MAJ dispo' },
+              { value: 'attention', label: 'À vérifier' },
+              { value: 'unknown', label: 'Non vérifié' },
+            ]}
+          />
         </div>
       </div>
 
       {/* Master-Detail Grid */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
         {/* Left List */}
-        <section className="xl:col-span-5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#11141B] overflow-hidden">
+        <Card padding="none" className="overflow-hidden xl:col-span-5">
           {filtered.length === 0 ? (
-            <div className="p-8 text-center text-xs text-zinc-500 dark:text-zinc-400">
-              Aucun projet ne correspond à ce filtre.
+            <div className="p-6">
+              <EmptyState
+                title="Aucun projet trouvé"
+                description="Modifie ta recherche ou ajoute un dépôt GitHub / projet local."
+              />
             </div>
           ) : (
-            <ul className="divide-y divide-zinc-100 dark:divide-zinc-800/80">
-              {filtered.map(({ project, health }) => {
+            <ul className="divide-y divide-[var(--mr-border-subtle)]">
+              {filtered.map(({ project, health, pcDiff }) => {
                 const isSelected = active?.project.id === project.id;
                 const statusColor =
                   health.status === 'up_to_date'
-                    ? 'text-emerald-700 dark:text-emerald-400'
+                    ? 'text-emerald-600 dark:text-emerald-400'
                     : health.status === 'update_available'
-                      ? 'text-blue-700 dark:text-blue-400'
+                      ? 'text-sky-600 dark:text-sky-400'
                       : health.status === 'attention'
-                        ? 'text-amber-700 dark:text-amber-400'
-                        : 'text-zinc-500 dark:text-zinc-400';
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-[var(--mr-text-tertiary)]';
 
                 return (
                   <li key={project.id}>
                     <button
                       type="button"
                       onClick={() => onSelectProject(project.id)}
-                      className={`w-full text-left px-4 py-3.5 transition-colors cursor-pointer ${
+                      className={`w-full px-4 py-3.5 text-left transition-colors ${
                         isSelected
-                          ? 'bg-blue-50/70 dark:bg-blue-950/30'
-                          : 'hover:bg-zinc-50/70 dark:hover:bg-zinc-900/40'
+                          ? 'bg-[var(--mr-bg-sunken)]'
+                          : 'hover:bg-[var(--mr-bg-sunken)]'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
-                          <p className="text-sm font-semibold text-zinc-950 dark:text-zinc-50 truncate">
+                          <p className="truncate text-sm font-semibold text-[var(--mr-text-primary)]">
                             {project.name}
                           </p>
-                          <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                          <p className="mt-0.5 truncate text-xs text-[var(--mr-text-secondary)]">
                             <span>{CATEGORY_LABELS[project.category]}</span>
                             <span aria-hidden="true"> · </span>
                             <span className="font-mono">{project.latestVersion || '—'}</span>
-                            {project.repo && (
-                              <>
-                                <span aria-hidden="true"> · </span>
-                                <span className="font-mono">{project.repo}</span>
-                              </>
-                            )}
+                            <span aria-hidden="true"> · </span>
+                            <span>{pcDiff.label}</span>
                           </p>
                         </div>
-                        <span className={`text-xs font-medium whitespace-nowrap shrink-0 ${statusColor}`}>
+                        <span className={`shrink-0 whitespace-nowrap text-xs font-medium ${statusColor}`}>
                           {STATUS_LABELS[health.status]}
                         </span>
                       </div>
                       {health.reasons.length > 0 && (
-                        <p className="mt-1.5 text-[11px] text-amber-700 dark:text-amber-400 truncate">
+                        <p className="mt-1.5 truncate text-[11px] text-amber-600 dark:text-amber-400">
                           {health.reasons.join(' · ')}
                         </p>
                       )}
@@ -434,20 +441,20 @@ export function ProjectsView({
               })}
             </ul>
           )}
-        </section>
+        </Card>
 
         {/* Right Detail Panel */}
-        <section className="xl:col-span-7 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#11141B] p-6 space-y-6">
+        <Card padding="lg" className="xl:col-span-7">
           {!active ? (
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Sélectionne un projet pour consulter ses détails, ses dépendances et ses variables{' '}
-              <code className="font-mono">.env</code>.
-            </p>
+            <EmptyState
+              title="Sélectionne un projet"
+              description="Consulte ses versions PC vs GitHub, ses dépendances et ses variables .env."
+            />
           ) : (
             <>
-              <div className="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-zinc-100 dark:border-zinc-800/80">
+              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--mr-border-subtle)] pb-4">
                 <div className="min-w-0 space-y-1">
-                  <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--mr-text-secondary)]">
                     <span>{CATEGORY_LABELS[active.project.category]}</span>
                     <span aria-hidden="true">·</span>
                     <span className="font-mono">{active.project.licenseSpdx}</span>
@@ -458,17 +465,19 @@ export function ProjectsView({
                       </>
                     )}
                   </div>
-                  <h2 className="font-display text-xl font-bold text-zinc-950 dark:text-zinc-50">
+                  <h2 className="font-display text-xl font-bold text-[var(--mr-text-primary)]">
                     {active.project.name}
                   </h2>
-                  <p className="text-sm text-zinc-600 dark:text-zinc-400">
+                  <p className="text-sm text-[var(--mr-text-secondary)]">
                     {active.project.summary || 'Aucune description.'}
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant={active.project.pinned ? 'primary' : 'outline'}
+                    iconOnly
                     onClick={() =>
                       onUpdateProject(active.project.id, { pinned: !active.project.pinned })
                     }
@@ -477,137 +486,137 @@ export function ProjectsView({
                         ? 'Retirer des favoris de la barre latérale'
                         : 'Épingler dans la barre latérale'
                     }
-                    className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
-                      active.project.pinned
-                        ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900'
-                        : 'border-zinc-200 dark:border-zinc-700 text-zinc-500 hover:bg-zinc-50 dark:hover:bg-zinc-800'
-                    }`}
-                  >
-                    <Pin className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
+                    aria-label="Épingler"
+                    iconLeading={<Pin className="h-3.5 w-3.5" />}
+                  />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    iconLeading={<FolderSearch className="h-3.5 w-3.5" />}
                     onClick={() => onOpenLocalScanner(active.project.id)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-200 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 cursor-pointer"
                   >
-                    <FolderSearch className="w-3.5 h-3.5" />
-                    <span>Scanner local</span>
-                  </button>
+                    Scanner PC
+                  </Button>
                   {active.project.repo && (
-                    <button
-                      type="button"
-                      disabled={syncingIds.has(active.project.id)}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      loading={syncingIds.has(active.project.id)}
+                      iconLeading={<RefreshCw className="h-3.5 w-3.5" />}
                       onClick={() => onSyncOne(active.project.id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-200 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-45 cursor-pointer"
                     >
-                      <RefreshCw
-                        className={`w-3.5 h-3.5 ${syncingIds.has(active.project.id) ? 'animate-spin' : ''}`}
-                      />
-                      <span>Sync GitHub</span>
-                    </button>
+                      Sync GitHub
+                    </Button>
                   )}
-                  <button
-                    type="button"
-                    disabled={auditingIds.has(active.project.id)}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    loading={auditingIds.has(active.project.id)}
+                    iconLeading={<Package className="h-3.5 w-3.5" />}
                     onClick={() => onAuditDepsOne(active.project.id)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-200 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-45 cursor-pointer"
                   >
-                    <Package
-                      className={`w-3.5 h-3.5 ${auditingIds.has(active.project.id) ? 'animate-spin' : ''}`}
-                    />
-                    <span>Auditer déps</span>
-                  </button>
-                  <button
-                    type="button"
+                    Audit déps
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    tone="danger"
+                    iconOnly
                     onClick={() => onDeleteProject(active.project.id)}
                     aria-label={`Supprimer ${active.project.name}`}
-                    className="p-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-zinc-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-zinc-50 dark:hover:bg-zinc-800 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                    iconLeading={<Trash2 className="h-3.5 w-3.5" />}
+                  />
                 </div>
+              </div>
+
+              {/* Inline PC vs GitHub Status Strip */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)] px-3.5 py-2.5 text-xs">
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2 font-medium text-[var(--mr-text-primary)]">
+                    <Laptop className="h-3.5 w-3.5 text-[var(--mr-text-secondary)]" />
+                    <span>PC :</span>
+                    <span className="font-mono">{active.pcDiff.localVersion ?? 'Non scanné'}</span>
+                    <span className="text-[var(--mr-text-tertiary)]">vs</span>
+                    <span>GitHub :</span>
+                    <span className="font-mono">{active.pcDiff.githubVersion ?? '—'}</span>
+                    <span className="text-[var(--mr-text-tertiary)]">·</span>
+                    <span className="text-[var(--mr-accent-solid)]">{active.pcDiff.label}</span>
+                  </div>
+                  <p className="text-[11px] text-[var(--mr-text-secondary)]">
+                    {active.pcDiff.detail}
+                  </p>
+                </div>
+                <Button size="sm" variant="ghost" onClick={() => onNavigate('pc-sync')}>
+                  Comparatif →
+                </Button>
               </div>
 
               {/* Editable Fields Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                <div>
-                  <label className="block text-zinc-500 dark:text-zinc-400 mb-1">Dépôt GitHub source</label>
-                  <input
-                    type="text"
-                    value={active.project.repo}
-                    onChange={(e) => onUpdateProject(active.project.id, { repo: e.target.value })}
-                    placeholder="owner/repo"
-                    className="w-full px-3 py-1.5 font-mono rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-zinc-500 dark:text-zinc-400 mb-1">Dépôt releases public (optionnel)</label>
-                  <input
-                    type="text"
-                    value={active.project.releaseRepo ?? ''}
-                    onChange={(e) =>
-                      onUpdateProject(active.project.id, { releaseRepo: e.target.value || undefined })
-                    }
-                    placeholder="owner/repo-releases"
-                    className="w-full px-3 py-1.5 font-mono rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-zinc-500 dark:text-zinc-400 mb-1">Version installée / locale</label>
-                  <input
-                    type="text"
-                    value={active.project.installedVersion ?? ''}
-                    onChange={(e) =>
-                      onUpdateProject(active.project.id, {
-                        installedVersion: e.target.value || undefined,
-                      })
-                    }
-                    placeholder="ex: v1.0.0"
-                    className="w-full px-3 py-1.5 font-mono rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-zinc-500 dark:text-zinc-400 mb-1">Dernière version connue</label>
-                  <input
-                    type="text"
-                    value={active.project.latestVersion}
-                    onChange={(e) => onUpdateProject(active.project.id, { latestVersion: e.target.value })}
-                    className="w-full px-3 py-1.5 font-mono rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-zinc-500 dark:text-zinc-400 mb-1">Chemin local sur ta machine</label>
-                  <input
-                    type="text"
-                    value={active.project.localPath ?? ''}
-                    onChange={(e) =>
-                      onUpdateProject(active.project.id, { localPath: e.target.value || undefined })
-                    }
-                    placeholder="ex: C:\Users\Ronan\Dev\monority-memory"
-                    className="w-full px-3 py-1.5 font-mono rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-zinc-500 dark:text-zinc-400 mb-1">Catégorie</label>
-                  <select
-                    value={active.project.category}
-                    onChange={(e) =>
-                      onUpdateProject(active.project.id, { category: e.target.value as ItemCategory })
-                    }
-                    className="w-full px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
-                  >
-                    {Object.entries(CATEGORY_LABELS).map(([k, label]) => (
-                      <option key={k} value={k}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                <Input
+                  label="Dépôt GitHub source"
+                  size="sm"
+                  value={active.project.repo}
+                  onChange={(e) => onUpdateProject(active.project.id, { repo: e.target.value })}
+                  placeholder="owner/repo"
+                />
+                <Input
+                  label="Dépôt releases public (optionnel)"
+                  size="sm"
+                  value={active.project.releaseRepo ?? ''}
+                  onChange={(e) =>
+                    onUpdateProject(active.project.id, {
+                      releaseRepo: e.target.value || undefined,
+                    })
+                  }
+                  placeholder="owner/repo-releases"
+                />
+                <Input
+                  label="Version sur mon PC"
+                  size="sm"
+                  value={active.project.installedVersion ?? ''}
+                  onChange={(e) =>
+                    onUpdateProject(active.project.id, {
+                      installedVersion: e.target.value || undefined,
+                    })
+                  }
+                  placeholder="ex: v1.0.0"
+                />
+                <Input
+                  label="Dernière version GitHub / npm"
+                  size="sm"
+                  value={active.project.latestVersion}
+                  onChange={(e) =>
+                    onUpdateProject(active.project.id, { latestVersion: e.target.value })
+                  }
+                />
+                <Input
+                  label="Chemin local sur ton PC"
+                  size="sm"
+                  value={active.project.localPath ?? ''}
+                  onChange={(e) =>
+                    onUpdateProject(active.project.id, {
+                      localPath: e.target.value || undefined,
+                    })
+                  }
+                  placeholder="ex: C:\Users\monority\Desktop\Dev\projet"
+                />
+                <Select
+                  label="Catégorie"
+                  size="sm"
+                  value={active.project.category}
+                  onChange={(e) =>
+                    onUpdateProject(active.project.id, {
+                      category: e.target.value as ItemCategory,
+                    })
+                  }
+                  options={categoryOptions}
+                />
               </div>
 
               {/* Quick Cross-Links & Env Pull */}
-              <div className="pt-4 border-t border-zinc-100 dark:border-zinc-800/80 flex flex-wrap items-center justify-between gap-3 text-xs">
-                <div className="flex flex-wrap items-center gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--mr-border-subtle)] pt-4 text-xs">
+                <div className="flex flex-wrap items-center gap-3">
                   {(() => {
                     const safeHomepage = safeExternalUrl(active.project.homepage);
                     if (!safeHomepage) return null;
@@ -616,10 +625,10 @@ export function ProjectsView({
                         href={safeHomepage}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline"
+                        className="inline-flex items-center gap-1 text-[var(--mr-accent-solid)] hover:underline"
                       >
                         <span>Site / Doc</span>
-                        <ExternalLink className="w-3 h-3" />
+                        <ExternalLink className="h-3 w-3" />
                       </a>
                     );
                   })()}
@@ -628,55 +637,42 @@ export function ProjectsView({
                       href={`https://github.com/${active.project.releaseRepo || active.project.repo}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline"
+                      className="inline-flex items-center gap-1 text-[var(--mr-accent-solid)] hover:underline"
                     >
                       <span>GitHub</span>
-                      <ExternalLink className="w-3 h-3" />
+                      <ExternalLink className="h-3 w-3" />
                     </a>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('env')}
-                    className="text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white underline underline-offset-4 cursor-pointer"
-                  >
-                    Voir les .env ({envVars.filter((e) => e.projectId === active.project.id).length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('dependencies')}
-                    className="text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white underline underline-offset-4 cursor-pointer"
-                  >
+                  <Button size="sm" variant="ghost" onClick={() => onNavigate('env')}>
+                    .env ({envVars.filter((e) => e.projectId === active.project.id).length})
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => onNavigate('dependencies')}>
                     Dépendances ({active.project.dependencies?.length ?? 0})
-                  </button>
+                  </Button>
                 </div>
 
                 {active.project.repo && (
-                  <button
-                    type="button"
+                  <Button
+                    size="sm"
+                    variant="outline"
                     onClick={() => onPullEnvTemplateOne(active.project.id)}
-                    className="text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
                   >
-                    Importer .env.example depuis GitHub
-                  </button>
+                    Importer .env.example
+                  </Button>
                 )}
               </div>
 
               {/* Notes */}
-              <div>
-                <label className="block text-xs text-zinc-500 dark:text-zinc-400 mb-1">
-                  Notes techniques / commandes rapides
-                </label>
-                <textarea
-                  rows={3}
-                  value={active.project.notes ?? ''}
-                  onChange={(e) => onUpdateProject(active.project.id, { notes: e.target.value })}
-                  placeholder="Ex: npm run build:dist, penser à vérifier Docker GHCR, port local 3300..."
-                  className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
-                />
-              </div>
+              <Textarea
+                label="Notes techniques / commandes rapides"
+                rows={3}
+                value={active.project.notes ?? ''}
+                onChange={(e) => onUpdateProject(active.project.id, { notes: e.target.value })}
+                placeholder="Ex: npm run build, vérifier Docker GHCR, port local 4173…"
+              />
             </>
           )}
-        </section>
+        </Card>
       </div>
     </div>
   );

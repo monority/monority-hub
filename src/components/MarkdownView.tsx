@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Check, Copy } from 'lucide-react';
+import React from 'react';
+import { CopyButton } from '@monority/ui/copy-button';
 
 interface MarkdownViewProps {
   content: string;
@@ -11,7 +11,9 @@ function isSafeUrl(url: string): boolean {
   if (url.startsWith('./') || url.startsWith('../') || url.startsWith('#')) return true;
   try {
     const parsed = new URL(url, 'https://example.com');
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:';
+    return (
+      parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:'
+    );
   } catch {
     return false;
   }
@@ -19,7 +21,10 @@ function isSafeUrl(url: string): boolean {
 
 function normalizeRelativeRepoPath(url: string): string | null {
   if (!url.startsWith('./') && !url.startsWith('../')) return null;
-  const clean = url.split('#')[0].replace(/^(\.\.\/)+/, '').replace(/^\.\//, '');
+  const clean = url
+    .split('#')[0]
+    .replace(/^(\.\.\/)+/, '')
+    .replace(/^\.\//, '');
   return clean || null;
 }
 
@@ -44,7 +49,7 @@ function renderInline(
       nodes.push(
         <code
           key={`code-${keyIdx++}`}
-          className="px-1.5 py-0.5 text-[0.85em] font-mono bg-zinc-100 dark:bg-zinc-800/80 text-zinc-900 dark:text-zinc-100 rounded border border-zinc-200/80 dark:border-zinc-700/80"
+          className="rounded border border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)] px-1.5 py-0.5 font-mono text-[0.85em] text-[var(--mr-text-primary)]"
         >
           {token.slice(1, -1)}
         </code>
@@ -58,14 +63,14 @@ function renderInline(
             src={imgMatch[2]}
             alt={imgMatch[1]}
             loading="lazy"
-            className="inline-block align-middle max-h-6 mr-1.5 my-0.5"
+            className="my-0.5 mr-1.5 inline-block max-h-6 align-middle"
           />
         );
       } else if (imgMatch) {
         nodes.push(
           <span
             key={`img-alt-${keyIdx++}`}
-            className="inline-block text-xs font-mono text-zinc-500 dark:text-zinc-400"
+            className="inline-block font-mono text-xs text-[var(--mr-text-tertiary)]"
           >
             [{imgMatch[1] || 'image'}]
           </span>
@@ -82,7 +87,7 @@ function renderInline(
               key={`slink-${keyIdx++}`}
               type="button"
               onClick={() => onSelectPath(relPath)}
-              className="font-semibold text-blue-600 dark:text-blue-400 hover:underline underline-offset-2 cursor-pointer"
+              className="cursor-pointer font-semibold text-[var(--mr-accent-solid)] underline-offset-2 hover:underline"
             >
               {linkMatch[1]}
             </button>
@@ -94,7 +99,7 @@ function renderInline(
               href={linkMatch[2]}
               target={linkMatch[2].startsWith('http') ? '_blank' : undefined}
               rel={linkMatch[2].startsWith('http') ? 'noopener noreferrer' : undefined}
-              className="font-semibold text-blue-600 dark:text-blue-400 hover:underline underline-offset-2"
+              className="font-semibold text-[var(--mr-accent-solid)] underline-offset-2 hover:underline"
             >
               {linkMatch[1]}
             </a>
@@ -105,13 +110,16 @@ function renderInline(
       }
     } else if (token.startsWith('**') && token.endsWith('**')) {
       nodes.push(
-        <strong key={`strong-${keyIdx++}`} className="font-semibold text-zinc-950 dark:text-zinc-50">
+        <strong
+          key={`strong-${keyIdx++}`}
+          className="font-semibold text-[var(--mr-text-primary)]"
+        >
           {token.slice(2, -2)}
         </strong>
       );
     } else if (token.startsWith('_') && token.endsWith('_') && token.length > 2) {
       nodes.push(
-        <em key={`em-${keyIdx++}`} className="italic text-zinc-600 dark:text-zinc-400">
+        <em key={`em-${keyIdx++}`} className="italic text-[var(--mr-text-secondary)]">
           {token.slice(1, -1)}
         </em>
       );
@@ -121,7 +129,7 @@ function renderInline(
         const label = linkMatch[1];
         const isCodeLabel = label.startsWith('`') && label.endsWith('`');
         const labelNode = isCodeLabel ? (
-          <code className="px-1.5 py-0.5 text-[0.85em] font-mono bg-zinc-100 dark:bg-zinc-800/80 rounded">
+          <code className="rounded bg-[var(--mr-bg-sunken)] px-1.5 py-0.5 font-mono text-[0.85em]">
             {label.slice(1, -1)}
           </code>
         ) : (
@@ -134,7 +142,7 @@ function renderInline(
               key={`link-${keyIdx++}`}
               type="button"
               onClick={() => onSelectPath(relPath)}
-              className="text-blue-600 dark:text-blue-400 hover:underline underline-offset-2 cursor-pointer"
+              className="cursor-pointer text-[var(--mr-accent-solid)] underline-offset-2 hover:underline"
             >
               {labelNode}
             </button>
@@ -146,7 +154,7 @@ function renderInline(
               href={linkMatch[2]}
               target={linkMatch[2].startsWith('http') ? '_blank' : undefined}
               rel={linkMatch[2].startsWith('http') ? 'noopener noreferrer' : undefined}
-              className="text-blue-600 dark:text-blue-400 hover:underline underline-offset-2"
+              className="text-[var(--mr-accent-solid)] underline-offset-2 hover:underline"
             >
               {labelNode}
             </a>
@@ -173,32 +181,13 @@ function parseTableRow(line: string): string[] {
 }
 
 function CodeBlock({ code, lang }: { code: string; lang: string }) {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // Clipboard unavailable
-    }
-  };
-
   return (
-    <div className="my-4 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-950 text-zinc-100 overflow-hidden">
-      <div className="flex items-center justify-between px-3.5 py-2 border-b border-zinc-800 text-xs text-zinc-400">
+    <div className="my-4 overflow-hidden rounded-lg border border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)]">
+      <div className="flex items-center justify-between border-b border-[var(--mr-border-subtle)] px-3.5 py-1.5 text-xs text-[var(--mr-text-tertiary)]">
         <span className="font-mono">{lang || 'code'}</span>
-        <button
-          type="button"
-          onClick={handleCopy}
-          className="inline-flex items-center gap-1.5 text-zinc-300 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-          <span>{copied ? 'Copié' : 'Copier'}</span>
-        </button>
+        <CopyButton value={code} label="Copier" copiedLabel="Copié" size="sm" variant="ghost" />
       </div>
-      <pre className="p-4 overflow-x-auto text-xs leading-relaxed font-mono">
+      <pre className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-[var(--mr-text-primary)]">
         <code>{code}</code>
       </pre>
     </div>
@@ -248,25 +237,25 @@ export function MarkdownView({ content, compact = false, onSelectPath }: Markdow
       blocks.push(
         <div
           key={`tbl-${i}`}
-          className="my-4 overflow-x-auto rounded-lg border border-zinc-200 dark:border-zinc-800"
+          className="my-4 overflow-x-auto rounded-lg border border-[var(--mr-border-subtle)]"
         >
-          <table className="w-full text-left border-collapse text-sm">
+          <table className="w-full border-collapse text-left text-sm">
             <thead>
-              <tr className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+              <tr className="border-b border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)] text-xs font-semibold text-[var(--mr-text-secondary)]">
                 {headerCells.map((cell, idx) => (
-                  <th key={idx} className="py-2.5 px-3.5 whitespace-nowrap">
+                  <th key={idx} className="whitespace-nowrap px-3.5 py-2.5">
                     {renderInline(cell, onSelectPath)}
                   </th>
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/80">
+            <tbody className="divide-y divide-[var(--mr-border-subtle)]">
               {rows.map((row, rIdx) => (
-                <tr key={rIdx} className="hover:bg-zinc-50/70 dark:hover:bg-zinc-900/40">
+                <tr key={rIdx} className="hover:bg-[var(--mr-bg-sunken)]">
                   {row.map((cell, cIdx) => (
                     <td
                       key={cIdx}
-                      className="py-2.5 px-3.5 text-zinc-700 dark:text-zinc-300 align-top"
+                      className="px-3.5 py-2.5 align-top text-[var(--mr-text-secondary)]"
                     >
                       {renderInline(cell, onSelectPath)}
                     </td>
@@ -281,7 +270,7 @@ export function MarkdownView({ content, compact = false, onSelectPath }: Markdow
     }
 
     if (/^(\*\*\*+|---+|___+)$/.test(line.trim())) {
-      blocks.push(<hr key={`hr-${i}`} className="my-5 border-zinc-200 dark:border-zinc-800" />);
+      blocks.push(<hr key={`hr-${i}`} className="my-5 border-[var(--mr-border-subtle)]" />);
       i += 1;
       continue;
     }
@@ -294,8 +283,10 @@ export function MarkdownView({ content, compact = false, onSelectPath }: Markdow
         blocks.push(
           <h1
             key={`h1-${i}`}
-            className={`font-display font-bold tracking-tight text-zinc-950 dark:text-zinc-50 ${
-              compact ? 'text-lg mt-4 mb-2' : 'text-2xl mt-1 mb-4 pb-3 border-b border-zinc-200 dark:border-zinc-800'
+            className={`font-display font-bold tracking-tight text-[var(--mr-text-primary)] ${
+              compact
+                ? 'mt-4 mb-2 text-lg'
+                : 'mt-1 mb-4 border-b border-[var(--mr-border-subtle)] pb-3 text-2xl'
             }`}
           >
             {renderInline(text, onSelectPath)}
@@ -305,8 +296,10 @@ export function MarkdownView({ content, compact = false, onSelectPath }: Markdow
         blocks.push(
           <h2
             key={`h2-${i}`}
-            className={`font-display font-semibold tracking-tight text-zinc-950 dark:text-zinc-100 ${
-              compact ? 'text-base mt-3 mb-1.5' : 'text-lg mt-6 mb-2.5 pb-1.5 border-b border-zinc-100 dark:border-zinc-800/80'
+            className={`font-display font-semibold tracking-tight text-[var(--mr-text-primary)] ${
+              compact
+                ? 'mt-3 mb-1.5 text-base'
+                : 'mt-6 mb-2.5 border-b border-[var(--mr-border-subtle)] pb-1.5 text-lg'
             }`}
           >
             {renderInline(text, onSelectPath)}
@@ -316,7 +309,7 @@ export function MarkdownView({ content, compact = false, onSelectPath }: Markdow
         blocks.push(
           <h3
             key={`h3-${i}`}
-            className="font-display font-semibold text-sm text-zinc-900 dark:text-zinc-100 mt-4 mb-1.5"
+            className="mt-4 mb-1.5 font-display text-sm font-semibold text-[var(--mr-text-primary)]"
           >
             {renderInline(text, onSelectPath)}
           </h3>
@@ -335,7 +328,7 @@ export function MarkdownView({ content, compact = false, onSelectPath }: Markdow
       blocks.push(
         <blockquote
           key={`bq-${i}`}
-          className="my-4 px-4 py-3 rounded-lg bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-700 dark:text-zinc-300"
+          className="my-4 rounded-lg border border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)] px-4 py-3 text-sm text-[var(--mr-text-secondary)]"
         >
           {renderInline(quoteLines.join(' '), onSelectPath)}
         </blockquote>
@@ -350,7 +343,10 @@ export function MarkdownView({ content, compact = false, onSelectPath }: Markdow
         i += 1;
       }
       blocks.push(
-        <ul key={`ul-${i}`} className="my-3 space-y-1.5 pl-5 list-disc text-sm text-zinc-700 dark:text-zinc-300">
+        <ul
+          key={`ul-${i}`}
+          className="my-3 list-disc space-y-1.5 pl-5 text-sm text-[var(--mr-text-secondary)]"
+        >
           {items.map((item, idx) => (
             <li key={idx} className="leading-relaxed">
               {renderInline(item, onSelectPath)}
@@ -368,7 +364,10 @@ export function MarkdownView({ content, compact = false, onSelectPath }: Markdow
         i += 1;
       }
       blocks.push(
-        <ol key={`ol-${i}`} className="my-3 space-y-1.5 pl-5 list-decimal text-sm text-zinc-700 dark:text-zinc-300">
+        <ol
+          key={`ol-${i}`}
+          className="my-3 list-decimal space-y-1.5 pl-5 text-sm text-[var(--mr-text-secondary)]"
+        >
           {items.map((item, idx) => (
             <li key={idx} className="leading-relaxed">
               {renderInline(item, onSelectPath)}
@@ -396,7 +395,10 @@ export function MarkdownView({ content, compact = false, onSelectPath }: Markdow
     }
     if (paraLines.length > 0) {
       blocks.push(
-        <p key={`p-${i}`} className="my-3 text-sm leading-relaxed text-zinc-700 dark:text-zinc-300 max-w-[74ch]">
+        <p
+          key={`p-${i}`}
+          className="my-3 max-w-[74ch] text-sm leading-relaxed text-[var(--mr-text-secondary)]"
+        >
           {renderInline(paraLines.join(' '), onSelectPath)}
         </p>
       );

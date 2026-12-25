@@ -5,6 +5,7 @@ import {
   FolderSearch,
   Gamepad2,
   KeyRound,
+  Laptop,
   LayoutDashboard,
   Lock,
   RefreshCw,
@@ -13,6 +14,7 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
+import { Kbd } from '@monority/ui/kbd';
 import type {
   ActiveSection,
   EnvVarEntry,
@@ -79,16 +81,26 @@ export function CommandPalette({
 
   const entries = useMemo<PaletteEntry[]>(() => {
     const list: PaletteEntry[] = [
-      // Quick actions
       {
         id: 'act-scan',
         group: 'Actions',
-        title: 'Scanner un dossier projet local',
-        subtitle: 'Importer package.json, Cargo.toml et .env depuis ton PC',
+        title: 'Scanner un dossier projet sur mon PC',
+        subtitle: 'Importer package.json, Cargo.toml et .env et comparer avec GitHub',
         icon: FolderSearch,
         run: () => {
           onClose();
           onOpenLocalScanner();
+        },
+      },
+      {
+        id: 'act-pc-sync',
+        group: 'Actions',
+        title: 'Ouvrir le comparatif PC vs GitHub',
+        subtitle: 'Voir quels projets sont en retard, en avance ou non scannés',
+        icon: Laptop,
+        run: () => {
+          onNavigate('pc-sync');
+          onClose();
         },
       },
       {
@@ -117,40 +129,39 @@ export function CommandPalette({
         id: 'act-vault',
         group: 'Actions',
         title: 'Sauvegarde chiffrée AES-256-GCM / Restaurer',
-        subtitle: 'Exporter ou importer ton coffre local protégé par mot de passe',
+        subtitle: 'Exporter ou importer ton coffre protégé par mot de passe',
         icon: Lock,
         run: () => {
           onClose();
           onOpenVaultModal();
         },
       },
-      // Sections
       ...(
         [
-          ['overview', 'Check-up du matin & Vue d’ensemble'],
-          ['projects', 'Projets & Dépôts'],
-          ['releases', 'Kanban & Checklists de releases'],
-          ['dependencies', 'Dépendances & Sécurité CVE'],
+          ['overview', 'Check-up du matin'],
+          ['projects', 'Projets · Mes projets'],
+          ['pc-sync', 'Projets · Comparatif PC vs GitHub'],
+          ['dependencies', 'Projets · Dépendances & CVE'],
+          ['releases', 'Projets · Releases (Kanban)'],
           ['env', 'Coffre .env & Matrice Diff'],
           ['services', 'Services, Domaines, Ports & Uptime'],
           ['mods', 'Mods & Modpacks (Modrinth)'],
-          ['runbooks', 'Runbooks & Commandes rapides'],
-          ['tools', 'Outils Ops (secrets .env & testeur HTTP)'],
-          ['watchlist', 'Veille & Rappels'],
-          ['github-hub', 'Export Hub GitHub (monority-hub)'],
+          ['runbooks', 'Outils · Runbooks & Commandes'],
+          ['tools', 'Outils · Outils Ops (Secrets & HTTP)'],
+          ['watchlist', 'Outils · Veille & Rappels'],
+          ['github-hub', 'Outils · Export Hub GitHub'],
         ] as Array<[ActiveSection, string]>
       ).map(([sec, label]) => ({
         id: `nav-${sec}`,
         group: 'Navigation',
         title: label,
-        subtitle: 'Aller à la section',
+        subtitle: 'Aller directement à cet espace',
         icon: LayoutDashboard,
         run: () => {
           onNavigate(sec);
           onClose();
         },
       })),
-      // Pinned & all runbooks (1-click copy!)
       ...runbooks.map((rb) => ({
         id: `rb-${rb.id}`,
         group: 'Commandes (copier)',
@@ -163,7 +174,6 @@ export function CommandPalette({
           onClose();
         },
       })),
-      // Projects
       ...projects.map((p) => ({
         id: `proj-${p.id}`,
         group: 'Projets',
@@ -175,7 +185,6 @@ export function CommandPalette({
           onClose();
         },
       })),
-      // Services
       ...services.map((s) => ({
         id: `svc-${s.id}`,
         group: 'Services & Ports',
@@ -189,7 +198,6 @@ export function CommandPalette({
           onClose();
         },
       })),
-      // Mods
       ...mods.map((m) => ({
         id: `mod-${m.id}`,
         group: 'Mods',
@@ -201,7 +209,6 @@ export function CommandPalette({
           onClose();
         },
       })),
-      // Env keys (never expose secret values in palette subtitles!)
       ...envVars.map((e) => ({
         id: `env-${e.id}`,
         group: 'Variables .env',
@@ -233,9 +240,7 @@ export function CommandPalette({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) {
-      return entries.slice(0, 14);
-    }
+    if (!q) return entries.slice(0, 14);
     return entries
       .filter(
         (e) =>
@@ -272,28 +277,28 @@ export function CommandPalette({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-zinc-950/60 px-4 pt-[12vh]"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-4 pt-[12vh] backdrop-blur-[2px]"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-xl overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-900"
+        className="w-full max-w-xl overflow-hidden rounded-lg border border-[var(--mr-border-default)] bg-[var(--mr-bg-surface)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
       >
-        <div className="flex items-center gap-2.5 border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
-          <Search className="h-4 w-4 shrink-0 text-zinc-400" />
+        <div className="flex items-center gap-2.5 border-b border-[var(--mr-border-default)] px-4 py-3">
+          <Search className="h-4 w-4 shrink-0 text-[var(--mr-text-tertiary)]" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Aller à un projet, copier une commande, chercher une clé .env ou un port…"
-            className="w-full bg-transparent text-sm text-zinc-900 outline-none placeholder:text-zinc-400 dark:text-zinc-100"
+            placeholder="Aller à un projet, comparer PC vs GitHub, copier une commande, chercher une clé .env…"
+            className="w-full bg-transparent text-sm text-[var(--mr-text-primary)] outline-none placeholder:text-[var(--mr-text-tertiary)]"
           />
           <button
             type="button"
             onClick={onClose}
-            className="rounded p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+            className="rounded p-1 text-[var(--mr-text-tertiary)] hover:bg-[var(--mr-bg-sunken)] hover:text-[var(--mr-text-primary)]"
             aria-label="Fermer"
           >
             <X className="h-4 w-4" />
@@ -302,7 +307,7 @@ export function CommandPalette({
 
         <div className="max-h-[55vh] overflow-y-auto py-1.5">
           {filtered.length === 0 ? (
-            <p className="px-4 py-8 text-center text-xs text-zinc-500 dark:text-zinc-400">
+            <p className="px-4 py-8 text-center text-xs text-[var(--mr-text-secondary)]">
               Aucun résultat pour « {query} ».
             </p>
           ) : (
@@ -317,20 +322,20 @@ export function CommandPalette({
                   onClick={item.run}
                   className={`flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-xs transition-colors ${
                     selected
-                      ? 'bg-zinc-100 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100'
-                      : 'text-zinc-700 dark:text-zinc-300'
+                      ? 'bg-[var(--mr-bg-sunken)] text-[var(--mr-text-primary)]'
+                      : 'text-[var(--mr-text-secondary)]'
                   }`}
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
-                    <Icon className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                    <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--mr-text-tertiary)]" />
                     <div className="min-w-0">
-                      <p className="truncate font-medium">{item.title}</p>
-                      <p className="truncate font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+                      <p className="truncate font-medium text-[var(--mr-text-primary)]">{item.title}</p>
+                      <p className="truncate font-mono text-[11px] text-[var(--mr-text-secondary)]">
                         {item.subtitle}
                       </p>
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5 text-[11px] text-zinc-400">
+                  <div className="flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--mr-text-tertiary)]">
                     {item.actionLabel && <Copy className="h-3 w-3" />}
                     <span>{item.actionLabel ?? item.group}</span>
                   </div>
@@ -340,9 +345,13 @@ export function CommandPalette({
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-zinc-200 px-4 py-2 text-[11px] text-zinc-400 dark:border-zinc-800">
-          <span>↑↓ naviguer · Entrée exécuter</span>
-          <span>Échap fermer</span>
+        <div className="flex items-center justify-between border-t border-[var(--mr-border-default)] px-4 py-2 text-[11px] text-[var(--mr-text-tertiary)]">
+          <span className="flex items-center gap-1.5">
+            <Kbd size="sm">↑↓</Kbd> naviguer · <Kbd size="sm">Entrée</Kbd> exécuter
+          </span>
+          <span className="flex items-center gap-1.5">
+            <Kbd size="sm">Échap</Kbd> fermer
+          </span>
         </div>
       </div>
     </div>

@@ -5,11 +5,18 @@ import {
   CheckCircle2,
   FolderSearch,
   KeyRound,
+  Laptop,
   Package,
   RefreshCw,
   ShieldAlert,
 } from 'lucide-react';
+import { Button } from '@monority/ui/button';
+import { Card } from '@monority/ui/card';
+import { EmptyState } from '@monority/ui/empty-state';
+import { SegmentedControl } from '@monority/ui/segmented-control';
+import { StatCard } from '@monority/ui/stat-card';
 import {
+  compareProjectLocalVsGitHub,
   computeModStatus,
   computeProjectHealth,
   daysUntil,
@@ -72,9 +79,13 @@ export function OverviewView({
   const projectHealthList = projects.map((p) => ({
     project: p,
     health: computeProjectHealth(p, envVars),
+    pcDiff: compareProjectLocalVsGitHub(p, envVars),
   }));
 
   const upToDateProjects = projectHealthList.filter((x) => x.health.status === 'up_to_date').length;
+  const pcDriftProjects = projectHealthList.filter(
+    (x) => x.pcDiff.status === 'pc_behind' || x.pcDiff.status === 'pc_ahead'
+  );
   const allDeps = projects.flatMap((p) => p.dependencies ?? []);
   const totalVulns = allDeps.reduce((acc, d) => acc + (d.vulnerabilities?.length ?? 0), 0);
   const outdatedDepsCount = allDeps.filter(
@@ -99,7 +110,6 @@ export function OverviewView({
 
   const morningQueue: MorningAction[] = [];
 
-  // 1. Security CVEs (highest priority)
   for (const { project, health } of projectHealthList) {
     if (health.vulnCount > 0) {
       morningQueue.push({
@@ -114,7 +124,6 @@ export function OverviewView({
     }
   }
 
-  // 2. Unreachable services (server uptime check failed)
   for (const svc of unreachableServices) {
     morningQueue.push({
       id: `svc-down-${svc.id}`,
@@ -127,7 +136,6 @@ export function OverviewView({
     });
   }
 
-  // 3. Port conflicts
   for (const [port, list] of portConflicts.entries()) {
     morningQueue.push({
       id: `port-${port}`,
@@ -140,7 +148,6 @@ export function OverviewView({
     });
   }
 
-  // 4. Missing required .env vars
   if (missingEnvVars.length > 0) {
     const affectedProjectIds = new Set(missingEnvVars.map((e) => e.projectId));
     morningQueue.push({
@@ -157,7 +164,18 @@ export function OverviewView({
     });
   }
 
-  // 5. Expiring SSL certificates (<= 15 days)
+  for (const { project, pcDiff } of pcDriftProjects) {
+    morningQueue.push({
+      id: `pcdiff-${project.id}`,
+      severity: pcDiff.status === 'pc_behind' ? 'warning' : 'info',
+      category: 'PC vs GitHub',
+      title: `${project.name} — ${pcDiff.label}`,
+      detail: pcDiff.detail,
+      actionLabel: 'Comparer',
+      onAction: () => onNavigate('pc-sync'),
+    });
+  }
+
   for (const svc of expiringSslServices) {
     const d = daysUntil(svc.sslExpiresAt);
     morningQueue.push({
@@ -171,7 +189,6 @@ export function OverviewView({
     });
   }
 
-  // 6. Expiring domains
   for (const svc of expiringServices) {
     const d = daysUntil(svc.expiresAt);
     morningQueue.push({
@@ -185,9 +202,11 @@ export function OverviewView({
     });
   }
 
-  // 5. Outdated / Attention projects
   for (const { project, health } of projectHealthList) {
-    if (health.status === 'update_available' || (health.status === 'attention' && health.vulnCount === 0)) {
+    if (
+      health.status === 'update_available' ||
+      (health.status === 'attention' && health.vulnCount === 0)
+    ) {
       morningQueue.push({
         id: `proj-${project.id}`,
         severity: health.majorDeps > 0 ? 'warning' : 'info',
@@ -200,7 +219,6 @@ export function OverviewView({
     }
   }
 
-  // 6. Mods needing update
   if (modsNeedingUpdate.length > 0) {
     morningQueue.push({
       id: 'mods-update',
@@ -216,7 +234,6 @@ export function OverviewView({
     });
   }
 
-  // 7. Urgent watchlist items
   for (const item of openWatchItems) {
     const d = daysUntil(item.dueDate);
     if (d !== null && d <= 30) {
@@ -225,14 +242,18 @@ export function OverviewView({
         severity: d <= 7 ? 'critical' : 'warning',
         category: 'Échéance',
         title: item.title,
-        detail: d < 0 ? `En retard de ${Math.abs(d)} j` : d === 0 ? 'Échéance aujourd’hui' : `Dans ${d} j`,
+        detail:
+          d < 0
+            ? `En retard de ${Math.abs(d)} j`
+            : d === 0
+              ? 'Échéance aujourd’hui'
+              : `Dans ${d} j`,
         actionLabel: 'Veille',
         onAction: () => onNavigate('watchlist'),
       });
     }
   }
 
-  // 8. Active releases in progress
   for (const project of activeReleaseBoards) {
     const board = project.releaseBoard!;
     const done = board.checklist.filter((c) => c.done).length;
@@ -252,208 +273,187 @@ export function OverviewView({
 
   return (
     <div className="space-y-6">
-      {/* Header & mode switch */}
+      {/* Header & Actions */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="font-display text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+          <h1 className="font-display text-2xl font-bold tracking-tight text-[var(--mr-text-primary)]">
             {viewMode === 'checkup' ? 'Check-up du matin' : 'Vue d’ensemble'}
           </h1>
-          <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+          <p className="mt-1 text-sm text-[var(--mr-text-secondary)]">
             {viewMode === 'checkup'
-              ? 'Uniquement ce qui requiert ton attention : CVE, .env manquants, conflits de ports, MAJ et releases en cours.'
+              ? 'Uniquement ce qui demande ton attention : écarts PC/GitHub, CVE, .env manquants, conflits et MAJ.'
               : 'Synthèse complète de tes projets, dépendances, services, mods et rappels.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center rounded-md border border-zinc-200 bg-zinc-100 p-0.5 dark:border-zinc-800 dark:bg-zinc-900">
-            <button
-              type="button"
-              onClick={() => setViewMode('checkup')}
-              className={`whitespace-nowrap rounded px-2.5 py-1 text-xs font-medium transition-colors ${
-                viewMode === 'checkup'
-                  ? 'bg-white text-zinc-900 shadow-xs dark:bg-zinc-800 dark:text-zinc-100'
-                  : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
-              }`}
-            >
-              Check-up ({morningQueue.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('complete')}
-              className={`whitespace-nowrap rounded px-2.5 py-1 text-xs font-medium transition-colors ${
-                viewMode === 'complete'
-                  ? 'bg-white text-zinc-900 shadow-xs dark:bg-zinc-800 dark:text-zinc-100'
-                  : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
-              }`}
-            >
-              Vue complète
-            </button>
-          </div>
+          <SegmentedControl
+            size="sm"
+            value={viewMode}
+            onValueChange={(v) => setViewMode(v as 'checkup' | 'complete')}
+            options={[
+              { value: 'checkup', label: `Check-up (${morningQueue.length})` },
+              { value: 'complete', label: 'Vue complète' },
+            ]}
+          />
 
-          <button
-            type="button"
+          <Button
+            size="sm"
+            variant="outline"
+            iconLeading={<Laptop className="h-3.5 w-3.5" />}
+            onClick={() => onNavigate('pc-sync')}
+          >
+            PC vs GitHub
+          </Button>
+
+          <Button
+            size="sm"
+            variant="outline"
+            iconLeading={<FolderSearch className="h-3.5 w-3.5" />}
             onClick={onOpenLocalScanner}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-800 transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
           >
-            <FolderSearch className="h-3.5 w-3.5" />
-            <span>Scanner un dossier</span>
-          </button>
+            Scanner PC
+          </Button>
 
-          <button
-            type="button"
+          <Button
+            size="sm"
+            variant="outline"
+            loading={auditingAllDeps}
+            iconLeading={<Package className="h-3.5 w-3.5" />}
             onClick={onAuditAllDeps}
-            disabled={auditingAllDeps}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-800 transition-colors hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
           >
-            <Package className={`h-3.5 w-3.5 ${auditingAllDeps ? 'animate-spin' : ''}`} />
-            <span>{auditingAllDeps ? 'Audit…' : 'Auditer npm + CVE'}</span>
-          </button>
+            Audit CVE
+          </Button>
 
-          <button
-            type="button"
+          <Button
+            size="sm"
+            variant="primary"
+            loading={syncingAll}
+            iconLeading={<RefreshCw className="h-3.5 w-3.5" />}
             onClick={onSyncAll}
-            disabled={syncingAll}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${syncingAll ? 'animate-spin' : ''}`} />
-            <span>{syncingAll ? 'Sync…' : 'Tout synchroniser'}</span>
-          </button>
+            Tout sync
+          </Button>
         </div>
       </div>
 
-      {/* 4 flat KPI cards */}
+      {/* 4 KPI StatCards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <button
-          type="button"
-          onClick={() => onNavigate('projects')}
-          className="rounded-lg border border-zinc-200 bg-white p-4 text-left transition-colors hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700"
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => onNavigate('pc-sync')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') onNavigate('pc-sync');
+          }}
+          className="cursor-pointer text-left"
         >
-          <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
-            <span>Projets & dépôts</span>
-            <span>{upToDateProjects} à jour</span>
-          </div>
-          <p className="mt-2 font-mono text-2xl font-semibold tabular-nums text-zinc-900 dark:text-zinc-100">
-            {projects.length}
-          </p>
-          <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-            {activeReleaseBoards.length} release{activeReleaseBoards.length > 1 ? 's' : ''} en cours
-          </p>
-        </button>
+          <StatCard
+            label="Projets · PC vs GitHub"
+            value={projects.length}
+            description={
+              pcDriftProjects.length > 0
+                ? `${pcDriftProjects.length} écart(s) PC/GitHub · ${upToDateProjects} à jour`
+                : `${upToDateProjects} à jour · ${activeReleaseBoards.length} release(s)`
+            }
+            tone={pcDriftProjects.length > 0 ? 'warning' : 'neutral'}
+            icon={<Laptop className="h-4 w-4" />}
+          />
+        </div>
 
-        <button
-          type="button"
+        <div
+          role="button"
+          tabIndex={0}
           onClick={() => onNavigate('dependencies')}
-          className="rounded-lg border border-zinc-200 bg-white p-4 text-left transition-colors hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') onNavigate('dependencies');
+          }}
+          className="cursor-pointer text-left"
         >
-          <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
-            <span>Sécurité & dépendances</span>
-            <ShieldAlert
-              className={`h-3.5 w-3.5 ${
-                totalVulns > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-zinc-400'
-              }`}
-            />
-          </div>
-          <p
-            className={`mt-2 font-mono text-2xl font-semibold tabular-nums ${
-              totalVulns > 0
-                ? 'text-rose-600 dark:text-rose-400'
-                : outdatedDepsCount > 0
-                  ? 'text-amber-600 dark:text-amber-400'
-                  : 'text-zinc-900 dark:text-zinc-100'
-            }`}
-          >
-            {totalVulns > 0 ? `${totalVulns} CVE` : outdatedDepsCount}
-          </p>
-          <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-            {allDeps.length > 0
-              ? `${outdatedDepsCount} MAJ sur ${allDeps.length} paquets`
-              : 'Aucun package.json / Cargo.toml audité'}
-          </p>
-        </button>
+          <StatCard
+            label="Sécurité & dépendances"
+            value={totalVulns > 0 ? `${totalVulns} CVE` : outdatedDepsCount}
+            description={
+              allDeps.length > 0
+                ? `${outdatedDepsCount} MAJ sur ${allDeps.length} paquets`
+                : 'Aucun manifeste audité'
+            }
+            tone={totalVulns > 0 ? 'danger' : outdatedDepsCount > 0 ? 'warning' : 'neutral'}
+            icon={<ShieldAlert className="h-4 w-4" />}
+          />
+        </div>
 
-        <button
-          type="button"
+        <div
+          role="button"
+          tabIndex={0}
           onClick={() => onNavigate('env')}
-          className="rounded-lg border border-zinc-200 bg-white p-4 text-left transition-colors hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') onNavigate('env');
+          }}
+          className="cursor-pointer text-left"
         >
-          <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
-            <span>Coffre .env</span>
-            <KeyRound
-              className={`h-3.5 w-3.5 ${
-                missingEnvVars.length > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-zinc-400'
-              }`}
-            />
-          </div>
-          <p
-            className={`mt-2 font-mono text-2xl font-semibold tabular-nums ${
-              missingEnvVars.length > 0
-                ? 'text-amber-600 dark:text-amber-400'
-                : 'text-emerald-600 dark:text-emerald-400'
-            }`}
-          >
-            {missingEnvVars.length}
-          </p>
-          <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-            manquante{missingEnvVars.length > 1 ? 's' : ''} sur {envVars.length} variables
-          </p>
-        </button>
+          <StatCard
+            label="Coffre .env (AES)"
+            value={missingEnvVars.length}
+            description={`manquante${missingEnvVars.length > 1 ? 's' : ''} sur ${envVars.length} variables`}
+            tone={missingEnvVars.length > 0 ? 'warning' : 'success'}
+            icon={<KeyRound className="h-4 w-4" />}
+          />
+        </div>
 
-        <button
-          type="button"
+        <div
+          role="button"
+          tabIndex={0}
           onClick={() => onNavigate('services')}
-          className="rounded-lg border border-zinc-200 bg-white p-4 text-left transition-colors hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') onNavigate('services');
+          }}
+          className="cursor-pointer text-left"
         >
-          <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
-            <span>Services & Mods</span>
-            <span>{mods.length} mods</span>
-          </div>
-          <p className="mt-2 font-mono text-2xl font-semibold tabular-nums text-zinc-900 dark:text-zinc-100">
-            {services.length}
-          </p>
-          <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-            {portConflicts.size > 0
-              ? `${portConflicts.size} conflit(s) de port`
-              : `${modsNeedingUpdate.length} mod(s) à MAJ · ${openWatchItems.length} rappel(s)`}
-          </p>
-        </button>
+          <StatCard
+            label="Services & Mods"
+            value={services.length}
+            description={
+              portConflicts.size > 0
+                ? `${portConflicts.size} conflit(s) de port`
+                : `${mods.length} mods · ${openWatchItems.length} rappel(s)`
+            }
+            tone={portConflicts.size > 0 || unreachableServices.length > 0 ? 'danger' : 'neutral'}
+          />
+        </div>
       </div>
 
       {/* Morning Check-up Queue */}
-      <section className="rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
-        <div className="flex items-center justify-between border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
+      <Card padding="none" className="overflow-hidden">
+        <div className="flex items-center justify-between border-b border-[var(--mr-border-default)] px-4 py-3">
           <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
               File d’actions prioritaires
             </h2>
-            <span className="font-mono text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
+            <span className="font-mono text-xs tabular-nums text-[var(--mr-text-secondary)]">
               · {morningQueue.length} élément{morningQueue.length > 1 ? 's' : ''}
-              {criticalCount > 0 ? ` (${criticalCount} critique${criticalCount > 1 ? 's' : ''})` : ''}
+              {criticalCount > 0
+                ? ` (${criticalCount} critique${criticalCount > 1 ? 's' : ''})`
+                : ''}
             </span>
           </div>
           {viewMode === 'checkup' && (
-            <button
-              type="button"
-              onClick={() => setViewMode('complete')}
-              className="text-xs font-medium text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
-            >
-              Afficher tout l’inventaire →
-            </button>
+            <Button size="sm" variant="ghost" onClick={() => setViewMode('complete')}>
+              Tout l’inventaire →
+            </Button>
           )}
         </div>
 
         {morningQueue.length === 0 ? (
-          <div className="flex flex-col items-center justify-center px-6 py-10 text-center">
-            <CheckCircle2 className="h-6 w-6 text-emerald-600 dark:text-emerald-400" />
-            <p className="mt-2 text-sm font-medium text-zinc-900 dark:text-zinc-100">
-              Tout est au vert ce matin
-            </p>
-            <p className="mt-1 max-w-md text-xs text-zinc-500 dark:text-zinc-400">
-              Aucune CVE détectée, aucune variable .env requise manquante, aucun conflit de port et aucun mod en attente.
-            </p>
+          <div className="p-6">
+            <EmptyState
+              icon={<CheckCircle2 className="h-6 w-6 text-emerald-600 dark:text-emerald-400" />}
+              title="Tout est au vert ce matin"
+              description="Aucune CVE détectée, aucune variable .env manquante, aucun conflit de port et aucun écart critique PC/GitHub."
+            />
           </div>
         ) : (
-          <div className="divide-y divide-zinc-200 dark:divide-zinc-800">
+          <div className="divide-y divide-[var(--mr-border-subtle)]">
             {morningQueue.map((item) => (
               <div
                 key={item.id}
@@ -467,7 +467,7 @@ export function OverviewView({
                           ? 'text-rose-600 dark:text-rose-400'
                           : item.severity === 'warning'
                             ? 'text-amber-600 dark:text-amber-400'
-                            : 'text-zinc-500 dark:text-zinc-400'
+                            : 'text-[var(--mr-text-secondary)]'
                       }`}
                     >
                       {item.severity === 'critical' && (
@@ -475,73 +475,64 @@ export function OverviewView({
                       )}
                       {item.category}
                     </span>
-                    <span className="text-zinc-300 dark:text-zinc-700">/</span>
-                    <span className="font-medium text-zinc-900 dark:text-zinc-100">
-                      {item.title}
-                    </span>
+                    <span className="text-[var(--mr-text-tertiary)]">/</span>
+                    <span className="font-medium text-[var(--mr-text-primary)]">{item.title}</span>
                   </div>
-                  <p className="mt-0.5 truncate text-xs text-zinc-500 dark:text-zinc-400">
+                  <p className="mt-0.5 truncate text-xs text-[var(--mr-text-secondary)]">
                     {item.detail}
                   </p>
                 </div>
-                <button
-                  type="button"
+                <Button
+                  size="sm"
+                  variant="outline"
+                  iconTrailing={<ArrowRight className="h-3 w-3" />}
                   onClick={item.onAction}
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-zinc-200 px-2.5 py-1 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
                 >
-                  <span>{item.actionLabel}</span>
-                  <ArrowRight className="h-3 w-3" />
-                </button>
+                  {item.actionLabel}
+                </Button>
               </div>
             ))}
           </div>
         )}
-      </section>
+      </Card>
 
       {/* Complete view panels */}
       {viewMode === 'complete' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-          {/* Project Health Table */}
-          <section className="rounded-lg border border-zinc-200 bg-white lg:col-span-2 dark:border-zinc-800 dark:bg-zinc-900">
-            <div className="flex items-center justify-between border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
-              <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                Santé des projets
+          <Card padding="none" className="overflow-hidden lg:col-span-2">
+            <div className="flex items-center justify-between border-b border-[var(--mr-border-default)] px-4 py-3">
+              <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
+                Santé des projets (PC vs GitHub)
               </h2>
-              <button
-                type="button"
-                onClick={() => onNavigate('projects')}
-                className="text-xs font-medium text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
-              >
+              <Button size="sm" variant="ghost" onClick={() => onNavigate('projects')}>
                 Gérer →
-              </button>
+              </Button>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-zinc-200 text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+                <thead className="border-b border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)] text-[var(--mr-text-secondary)]">
                   <tr>
                     <th className="px-4 py-2.5 font-medium">Projet</th>
-                    <th className="px-4 py-2.5 font-medium">Version</th>
+                    <th className="px-4 py-2.5 font-medium">PC / GitHub</th>
                     <th className="px-4 py-2.5 font-medium">État</th>
                     <th className="px-4 py-2.5 text-right font-medium">Dernière sync</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
-                  {projectHealthList.map(({ project, health }) => (
+                <tbody className="divide-y divide-[var(--mr-border-subtle)]">
+                  {projectHealthList.map(({ project, health, pcDiff }) => (
                     <tr
                       key={project.id}
                       onClick={() => onSelectProject(project.id)}
-                      className="cursor-pointer transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
+                      className="cursor-pointer transition-colors hover:bg-[var(--mr-bg-sunken)]"
                     >
                       <td className="px-4 py-2.5">
-                        <p className="font-medium text-zinc-900 dark:text-zinc-100">
-                          {project.name}
-                        </p>
-                        <p className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+                        <p className="font-medium text-[var(--mr-text-primary)]">{project.name}</p>
+                        <p className="font-mono text-[11px] text-[var(--mr-text-secondary)]">
                           {project.repo || project.localPath || 'Local'}
                         </p>
                       </td>
-                      <td className="px-4 py-2.5 font-mono tabular-nums text-zinc-700 dark:text-zinc-300">
-                        {project.latestVersion || '—'}
+                      <td className="px-4 py-2.5 font-mono tabular-nums text-[var(--mr-text-secondary)]">
+                        {pcDiff.localVersion ?? '—'} / {pcDiff.githubVersion ?? '—'}
                       </td>
                       <td className="px-4 py-2.5">
                         <span
@@ -552,7 +543,7 @@ export function OverviewView({
                                 ? 'text-amber-600 dark:text-amber-400'
                                 : health.status === 'up_to_date'
                                   ? 'text-emerald-600 dark:text-emerald-400'
-                                  : 'text-zinc-500 dark:text-zinc-400'
+                                  : 'text-[var(--mr-text-secondary)]'
                           }`}
                         >
                           {health.status === 'attention'
@@ -564,7 +555,7 @@ export function OverviewView({
                                 : 'Non vérifié'}
                         </span>
                       </td>
-                      <td className="px-4 py-2.5 text-right font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+                      <td className="px-4 py-2.5 text-right font-mono tabular-nums text-[var(--mr-text-secondary)]">
                         {formatRelativeDate(project.lastSyncedAt)}
                       </td>
                     </tr>
@@ -572,65 +563,52 @@ export function OverviewView({
                 </tbody>
               </table>
             </div>
-          </section>
+          </Card>
 
-          {/* Pinned Runbooks + Open Watchlist */}
           <div className="space-y-4">
-            <section className="rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
-              <div className="flex items-center justify-between border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
-                <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            <Card padding="none" className="overflow-hidden">
+              <div className="flex items-center justify-between border-b border-[var(--mr-border-default)] px-4 py-3">
+                <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
                   Commandes épinglées
                 </h2>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('runbooks')}
-                  className="text-xs font-medium text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
-                >
+                <Button size="sm" variant="ghost" onClick={() => onNavigate('runbooks')}>
                   Runbooks →
-                </button>
+                </Button>
               </div>
-              <div className="divide-y divide-zinc-200 dark:divide-zinc-800">
+              <div className="divide-y divide-[var(--mr-border-subtle)]">
                 {pinnedRunbooks.length === 0 ? (
-                  <p className="px-4 py-5 text-xs text-zinc-500 dark:text-zinc-400">
+                  <p className="px-4 py-5 text-xs text-[var(--mr-text-secondary)]">
                     Aucune commande épinglée.
                   </p>
                 ) : (
                   pinnedRunbooks.map((rb) => (
                     <div key={rb.id} className="px-4 py-2.5">
-                      <p className="text-xs font-medium text-zinc-900 dark:text-zinc-100">
-                        {rb.title}
-                      </p>
-                      <code className="mt-1 block truncate font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+                      <p className="text-xs font-medium text-[var(--mr-text-primary)]">{rb.title}</p>
+                      <code className="mt-1 block truncate font-mono text-[11px] text-[var(--mr-text-secondary)]">
                         {rb.command}
                       </code>
                     </div>
                   ))
                 )}
               </div>
-            </section>
+            </Card>
 
-            <section className="rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
-              <div className="flex items-center justify-between border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
-                <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            <Card padding="none" className="overflow-hidden">
+              <div className="flex items-center justify-between border-b border-[var(--mr-border-default)] px-4 py-3">
+                <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
                   Veille & échéances
                 </h2>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('watchlist')}
-                  className="text-xs font-medium text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
-                >
+                <Button size="sm" variant="ghost" onClick={() => onNavigate('watchlist')}>
                   Tout voir →
-                </button>
+                </Button>
               </div>
-              <div className="divide-y divide-zinc-200 dark:divide-zinc-800">
+              <div className="divide-y divide-[var(--mr-border-subtle)]">
                 {openWatchItems.slice(0, 4).map((w) => {
                   const d = daysUntil(w.dueDate);
                   return (
                     <div key={w.id} className="px-4 py-2.5">
-                      <p className="text-xs font-medium text-zinc-900 dark:text-zinc-100">
-                        {w.title}
-                      </p>
-                      <p className="mt-0.5 font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+                      <p className="text-xs font-medium text-[var(--mr-text-primary)]">{w.title}</p>
+                      <p className="mt-0.5 font-mono text-[11px] text-[var(--mr-text-secondary)]">
                         {d === null
                           ? 'Sans échéance'
                           : d < 0
@@ -641,7 +619,7 @@ export function OverviewView({
                   );
                 })}
               </div>
-            </section>
+            </Card>
           </div>
         </div>
       )}

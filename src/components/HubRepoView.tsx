@@ -1,16 +1,21 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Check,
-  Code2,
-  Copy,
   Download,
-  Eye,
   FileCode2,
   FileJson,
   FileText,
   Scale,
   Terminal,
 } from 'lucide-react';
+import { Button } from '@monority/ui/button';
+import { Callout } from '@monority/ui/callout';
+import { Card } from '@monority/ui/card';
+import { Checkbox } from '@monority/ui/checkbox';
+import { CopyButton } from '@monority/ui/copy-button';
+import { Input } from '@monority/ui/input';
+import { SegmentedControl } from '@monority/ui/segmented-control';
+import { Tabs } from '@monority/ui/tabs';
+import { Textarea } from '@monority/ui/textarea';
 import { MarkdownView } from './MarkdownView';
 import { generateRepositoryFiles } from '../lib/repoGenerator';
 import type { GeneratedRepoFile, HubRepoConfig, RepoEntry } from '../types';
@@ -41,9 +46,9 @@ export function HubRepoView({
   onEditEntryField,
   onDownloadZip,
 }: HubRepoViewProps) {
+  const [subTab, setSubTab] = useState<'files' | 'config' | 'publish'>('files');
   const [selectedPath, setSelectedPath] = useState<string>('README.md');
   const [viewerMode, setViewerMode] = useState<'preview' | 'raw' | 'edit'>('preview');
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const files = useMemo(() => generateRepositoryFiles(config, entries), [config, entries]);
 
@@ -61,16 +66,6 @@ export function HubRepoView({
     }
   }, [activeFile.path, activeFile.kind, activeFile.editableAppId, viewerMode]);
 
-  const handleCopy = async (key: string, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedKey(key);
-      setTimeout(() => setCopiedKey(null), 1800);
-    } catch {
-      // Ignore
-    }
-  };
-
   const handleDownloadCurrentFile = () => {
     const blob = new Blob([activeFile.content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -82,287 +77,325 @@ export function HubRepoView({
   };
 
   const renderFileIcon = (file: GeneratedRepoFile) => {
-    if (file.path.startsWith('licenses/')) return <Scale className="w-3.5 h-3.5 shrink-0 text-zinc-400" />;
-    if (file.kind === 'json') return <FileJson className="w-3.5 h-3.5 shrink-0 text-zinc-400" />;
-    if (file.kind === 'yaml' || file.kind === 'javascript') {
-      return <FileCode2 className="w-3.5 h-3.5 shrink-0 text-zinc-400" />;
+    if (file.path.startsWith('licenses/')) {
+      return <Scale className="h-3.5 w-3.5 shrink-0 text-[var(--mr-text-tertiary)]" />;
     }
-    return <FileText className="w-3.5 h-3.5 shrink-0 text-zinc-400" />;
+    if (file.kind === 'json') {
+      return <FileJson className="h-3.5 w-3.5 shrink-0 text-[var(--mr-text-tertiary)]" />;
+    }
+    if (file.kind === 'yaml' || file.kind === 'javascript') {
+      return <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[var(--mr-text-tertiary)]" />;
+    }
+    return <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--mr-text-tertiary)]" />;
   };
 
+  const repoSlug = `${config.owner || 'monority'}/${slugify(config.repoName || 'monority-hub')}`;
   const gitCommands = `git init
 git add .
 git commit -m "init: dépôt central des applications"
 git branch -M main
-git remote add origin https://github.com/${config.owner || 'monority'}/${slugify(config.repoName || 'monority-hub')}.git
+git remote add origin https://github.com/${repoSlug}.git
 git push -u origin main`;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
-            Dépôt GitHub Hub & Workflows
+          <h1 className="font-display text-2xl font-bold tracking-tight text-[var(--mr-text-primary)]">
+            Export Hub GitHub
           </h1>
-          <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-            Génère et exporte ton dépôt <code className="font-mono text-xs">monority-hub</code> complet : <code className="font-mono text-xs">README.md</code>, <code className="font-mono text-xs">RELEASES.md</code>, <code className="font-mono text-xs">apps.json</code>, GitHub Actions et scripts locaux.
+          <p className="mt-1 text-sm text-[var(--mr-text-secondary)]">
+            Génère ton dépôt <span className="font-mono text-xs">{repoSlug}</span> prêt à pousser ({files.length} fichiers · {entries.length} projets).
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={exportingZip}
+        <Button
+          variant="primary"
+          size="sm"
+          loading={exportingZip}
+          iconLeading={<Download className="h-3.5 w-3.5" />}
           onClick={onDownloadZip}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
         >
-          <Download className="w-3.5 h-3.5" />
-          <span>{exportingZip ? 'Création...' : 'Télécharger le dépôt (.zip)'}</span>
-        </button>
+          {exportingZip ? 'Création de l’archive…' : 'Télécharger le dépôt (.zip)'}
+        </Button>
       </div>
 
-      {/* Quick Key Tabs */}
-      <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-lg bg-zinc-100 dark:bg-zinc-900 w-fit">
-        {[
-          ['README.md', 'README'],
-          ['RELEASES.md', 'Changelog'],
-          ['apps.json', 'apps.json'],
-          ['.github/workflows/sync-apps.yml', 'GitHub Action'],
-          ['scripts/sync.mjs', 'Script sync'],
-        ].map(([path, label]) => (
-          <button
-            key={path}
-            type="button"
-            onClick={() => {
-              setSelectedPath(path);
-              setViewerMode(path.endsWith('.md') ? 'preview' : 'raw');
-            }}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-              activeFile.path === path
-                ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-zinc-50'
-                : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      {/* 3 Clear Ergonomic Tabs */}
+      <Tabs
+        size="sm"
+        value={subTab}
+        onValueChange={(v) => setSubTab(v as 'files' | 'config' | 'publish')}
+        items={[
+          { value: 'files', label: `1. Aperçu & Fichiers (${files.length})` },
+          { value: 'config', label: '2. Configuration du dépôt' },
+          { value: 'publish', label: '3. Publier sur GitHub' },
+        ]}
+      />
 
-      {/* File Browser */}
-      <section className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#11141B] overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/40">
-          <div className="flex items-center gap-2 min-w-0 font-mono text-xs">
-            <span className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">
-              {config.owner || 'monority'}/{slugify(config.repoName || 'monority-hub')}
-            </span>
-            <span className="text-zinc-400">/</span>
-            <span className="text-blue-600 dark:text-blue-400 truncate">{activeFile.path}</span>
+      {subTab === 'files' && (
+        <div className="space-y-4">
+          {/* Quick Shortcuts */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <SegmentedControl
+              size="sm"
+              value={
+                [
+                  'README.md',
+                  'RELEASES.md',
+                  'apps.json',
+                  '.github/workflows/sync-apps.yml',
+                  'scripts/sync.mjs',
+                ].includes(activeFile.path)
+                  ? activeFile.path
+                  : ''
+              }
+              onValueChange={(path) => {
+                setSelectedPath(path);
+                setViewerMode(path.endsWith('.md') ? 'preview' : 'raw');
+              }}
+              options={[
+                { value: 'README.md', label: 'README' },
+                { value: 'RELEASES.md', label: 'Changelog' },
+                { value: 'apps.json', label: 'apps.json' },
+                { value: '.github/workflows/sync-apps.yml', label: 'GitHub Action' },
+                { value: 'scripts/sync.mjs', label: 'Script sync' },
+              ]}
+            />
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {activeFile.kind === 'markdown' && (
-              <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-zinc-200/70 dark:bg-zinc-800">
-                <button
-                  type="button"
-                  onClick={() => setViewerMode('preview')}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded cursor-pointer ${
-                    viewerMode === 'preview'
-                      ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-zinc-50'
-                      : 'text-zinc-600 dark:text-zinc-400'
-                  }`}
-                >
-                  <Eye className="w-3 h-3" />
-                  <span>Rendu</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewerMode('raw')}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded cursor-pointer ${
-                    viewerMode === 'raw'
-                      ? 'bg-white dark:bg-zinc-700 text-zinc-950 dark:text-zinc-50'
-                      : 'text-zinc-600 dark:text-zinc-400'
-                  }`}
-                >
-                  <Code2 className="w-3 h-3" />
-                  <span>Source</span>
-                </button>
+          <Card padding="none" className="overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)] px-4 py-2.5">
+              <div className="flex min-w-0 items-center gap-1.5 font-mono text-xs">
+                <span className="truncate font-semibold text-[var(--mr-text-primary)]">
+                  {repoSlug}
+                </span>
+                <span className="text-[var(--mr-text-tertiary)]">/</span>
+                <span className="truncate text-[var(--mr-accent-solid)]">{activeFile.path}</span>
               </div>
-            )}
 
-            {activeFile.editableAppId && (
-              <button
-                type="button"
-                onClick={() =>
-                  setViewerMode((prev) =>
-                    prev === 'edit' ? (activeFile.kind === 'markdown' ? 'preview' : 'raw') : 'edit'
-                  )
-                }
-                className="px-2.5 py-1 text-xs font-medium rounded-md border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-              >
-                {viewerMode === 'edit' ? 'Terminer' : 'Éditer'}
-              </button>
-            )}
+              <div className="flex shrink-0 items-center gap-2">
+                {activeFile.kind === 'markdown' && (
+                  <SegmentedControl
+                    size="sm"
+                    value={viewerMode === 'edit' ? 'raw' : viewerMode}
+                    onValueChange={(v) => setViewerMode(v as 'preview' | 'raw')}
+                    options={[
+                      { value: 'preview', label: 'Rendu' },
+                      { value: 'raw', label: 'Source' },
+                    ]}
+                  />
+                )}
 
-            <button
-              type="button"
-              onClick={() => handleCopy('file', activeFile.content)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-            >
-              {copiedKey === 'file' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedKey === 'file' ? 'Copié' : 'Copier'}</span>
-            </button>
+                {activeFile.editableAppId && (
+                  <Button
+                    size="sm"
+                    variant={viewerMode === 'edit' ? 'primary' : 'outline'}
+                    onClick={() =>
+                      setViewerMode((prev) =>
+                        prev === 'edit'
+                          ? activeFile.kind === 'markdown'
+                            ? 'preview'
+                            : 'raw'
+                          : 'edit'
+                      )
+                    }
+                  >
+                    {viewerMode === 'edit' ? 'Terminer' : 'Éditer'}
+                  </Button>
+                )}
 
-            <button
-              type="button"
-              onClick={handleDownloadCurrentFile}
-              aria-label="Télécharger ce fichier"
-              className="p-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
+                <CopyButton
+                  value={activeFile.content}
+                  label="Copier"
+                  copiedLabel="Copié"
+                  size="sm"
+                  variant="outline"
+                />
 
-        <div className="grid grid-cols-1 md:grid-cols-12 min-h-[480px]">
-          <aside className="md:col-span-4 border-b md:border-b-0 md:border-r border-zinc-200 dark:border-zinc-800 py-2 overflow-y-auto max-h-[560px]">
-            {files.map((file) => {
-              const isSelected = file.path === activeFile.path;
-              return (
-                <button
-                  key={file.path}
-                  type="button"
-                  onClick={() => {
-                    setSelectedPath(file.path);
-                    setViewerMode(file.kind === 'markdown' ? 'preview' : 'raw');
-                  }}
-                  className={`w-full flex items-center gap-2 px-3.5 py-2 text-left text-xs font-mono transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'bg-blue-50/80 dark:bg-blue-950/35 text-blue-700 dark:text-blue-300 font-medium'
-                      : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-900/50'
-                  }`}
-                >
-                  {renderFileIcon(file)}
-                  <span className="truncate">{file.path}</span>
-                </button>
-              );
-            })}
-          </aside>
-
-          <div className="md:col-span-8 p-5 overflow-auto max-h-[560px]">
-            {viewerMode === 'edit' && activeFile.editableAppId && activeFile.editableField ? (
-              <textarea
-                value={activeFile.content}
-                onChange={(e) =>
-                  onEditEntryField(activeFile.editableAppId!, activeFile.editableField!, e.target.value)
-                }
-                rows={20}
-                className="w-full min-h-[420px] p-3.5 text-xs font-mono leading-relaxed rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
-              />
-            ) : viewerMode === 'preview' && activeFile.kind === 'markdown' ? (
-              <MarkdownView
-                content={activeFile.content}
-                onSelectPath={(relPath) => {
-                  const target = files.find((f) => f.path === relPath);
-                  if (target) {
-                    setSelectedPath(target.path);
-                    setViewerMode(target.kind === 'markdown' ? 'preview' : 'raw');
-                  }
-                }}
-              />
-            ) : (
-              <pre className="text-xs font-mono leading-relaxed text-zinc-800 dark:text-zinc-200 whitespace-pre-wrap break-words">
-                <code>{activeFile.content}</code>
-              </pre>
-            )}
-          </div>
-        </div>
-      </section>
-
-      {/* Options & Git Push */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <section className="lg:col-span-5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#11141B] p-5 space-y-3 text-xs">
-          <h2 className="font-display text-sm font-semibold text-zinc-950 dark:text-zinc-50">
-            Options du dépôt
-          </h2>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-zinc-500 dark:text-zinc-400 mb-1">Pseudo GitHub</label>
-              <input
-                type="text"
-                value={config.owner}
-                onChange={(e) => onChangeConfig((p) => ({ ...p, owner: e.target.value }))}
-                className="w-full px-2.5 py-1.5 font-mono rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
-              />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  iconOnly
+                  onClick={handleDownloadCurrentFile}
+                  aria-label="Télécharger ce fichier"
+                  title="Télécharger ce fichier"
+                  iconLeading={<Download className="h-3.5 w-3.5" />}
+                />
+              </div>
             </div>
-            <div>
-              <label className="block text-zinc-500 dark:text-zinc-400 mb-1">Nom du dépôt</label>
-              <input
-                type="text"
-                value={config.repoName}
-                onChange={(e) => onChangeConfig((p) => ({ ...p, repoName: e.target.value }))}
-                className="w-full px-2.5 py-1.5 font-mono rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
-              />
+
+            <div className="grid min-h-[460px] grid-cols-1 md:grid-cols-12">
+              <aside className="max-h-[540px] overflow-y-auto border-b border-[var(--mr-border-default)] py-2 md:col-span-4 md:border-r md:border-b-0">
+                {files.map((file) => {
+                  const isSelected = file.path === activeFile.path;
+                  return (
+                    <button
+                      key={file.path}
+                      type="button"
+                      onClick={() => {
+                        setSelectedPath(file.path);
+                        setViewerMode(file.kind === 'markdown' ? 'preview' : 'raw');
+                      }}
+                      className={`flex w-full items-center gap-2 px-3.5 py-2 text-left font-mono text-xs transition-colors ${
+                        isSelected
+                          ? 'bg-[var(--mr-bg-sunken)] font-medium text-[var(--mr-text-primary)]'
+                          : 'text-[var(--mr-text-secondary)] hover:bg-[var(--mr-bg-sunken)] hover:text-[var(--mr-text-primary)]'
+                      }`}
+                    >
+                      {renderFileIcon(file)}
+                      <span className="truncate">{file.path}</span>
+                    </button>
+                  );
+                })}
+              </aside>
+
+              <div className="max-h-[540px] overflow-auto p-5 md:col-span-8">
+                {viewerMode === 'edit' && activeFile.editableAppId && activeFile.editableField ? (
+                  <Textarea
+                    value={activeFile.content}
+                    onChange={(e) =>
+                      onEditEntryField(
+                        activeFile.editableAppId!,
+                        activeFile.editableField!,
+                        e.target.value
+                      )
+                    }
+                    rows={18}
+                    className="font-mono text-xs"
+                  />
+                ) : viewerMode === 'preview' && activeFile.kind === 'markdown' ? (
+                  <MarkdownView
+                    content={activeFile.content}
+                    onSelectPath={(relPath) => {
+                      const target = files.find((f) => f.path === relPath);
+                      if (target) {
+                        setSelectedPath(target.path);
+                        setViewerMode(target.kind === 'markdown' ? 'preview' : 'raw');
+                      }
+                    }}
+                  />
+                ) : (
+                  <pre className="break-words whitespace-pre-wrap font-mono text-xs leading-relaxed text-[var(--mr-text-primary)]">
+                    <code>{activeFile.content}</code>
+                  </pre>
+                )}
+              </div>
             </div>
+          </Card>
+        </div>
+      )}
+
+      {subTab === 'config' && (
+        <Card padding="lg" className="max-w-2xl">
+          <div>
+            <h2 className="font-display text-base font-semibold text-[var(--mr-text-primary)]">
+              Paramètres du dépôt exporté
+            </h2>
+            <p className="mt-1 text-xs text-[var(--mr-text-secondary)]">
+              Toute modification met à jour les {files.length} fichiers générés en temps réel.
+            </p>
           </div>
-          <div className="pt-2 space-y-2 text-zinc-700 dark:text-zinc-300">
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Input
+              label="Pseudo GitHub"
+              size="sm"
+              value={config.owner}
+              onChange={(e) => onChangeConfig((p) => ({ ...p, owner: e.target.value }))}
+            />
+            <Input
+              label="Nom du dépôt"
+              size="sm"
+              value={config.repoName}
+              onChange={(e) => onChangeConfig((p) => ({ ...p, repoName: e.target.value }))}
+            />
+            <Input
+              label="Titre du README"
+              size="sm"
+              value={config.title}
+              onChange={(e) => onChangeConfig((p) => ({ ...p, title: e.target.value }))}
+            />
+            <Input
+              label="Description courte"
+              size="sm"
+              value={config.description}
+              onChange={(e) => onChangeConfig((p) => ({ ...p, description: e.target.value }))}
+            />
+          </div>
+
+          <div className="space-y-2.5 border-t border-[var(--mr-border-subtle)] pt-4">
+            <p className="text-xs font-medium text-[var(--mr-text-primary)]">
+              Automatisation GitHub Actions
+            </p>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <Checkbox
+                size="sm"
                 checked={config.enableDailyCron}
-                onChange={(e) => onChangeConfig((p) => ({ ...p, enableDailyCron: e.target.checked }))}
+                onChange={(e) =>
+                  onChangeConfig((p) => ({ ...p, enableDailyCron: e.target.checked }))
+                }
+                label="Cron quotidien (06h UTC)"
               />
-              <span>Cron quotidien (06h UTC)</span>
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
+              <Checkbox
+                size="sm"
                 checked={config.syncDocs}
                 onChange={(e) => onChangeConfig((p) => ({ ...p, syncDocs: e.target.checked }))}
+                label="Synchroniser docs/"
               />
-              <span>Synchroniser docs/</span>
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
+              <Checkbox
+                size="sm"
                 checked={config.syncLicenses}
                 onChange={(e) => onChangeConfig((p) => ({ ...p, syncLicenses: e.target.checked }))}
+                label="Synchroniser licenses/"
               />
-              <span>Synchroniser licenses/</span>
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
+              <Checkbox
+                size="sm"
                 checked={config.generateReleasesLog}
                 onChange={(e) =>
                   onChangeConfig((p) => ({ ...p, generateReleasesLog: e.target.checked }))
                 }
+                label="Générer RELEASES.md"
               />
-              <span>Générer RELEASES.md</span>
-            </label>
-          </div>
-        </section>
-
-        <section className="lg:col-span-7 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#11141B] p-5 space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Terminal className="w-4 h-4 text-zinc-500" aria-hidden="true" />
-              <h2 className="font-display text-sm font-semibold text-zinc-950 dark:text-zinc-50">
-                Pousser sur GitHub
-              </h2>
             </div>
-            <button
-              type="button"
-              onClick={() => handleCopy('git', gitCommands)}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-            >
-              {copiedKey === 'git' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedKey === 'git' ? 'Copié' : 'Copier'}</span>
-            </button>
           </div>
-          <pre className="p-3.5 rounded-lg bg-zinc-950 text-zinc-100 text-xs font-mono leading-relaxed overflow-x-auto">
-            <code>{gitCommands}</code>
-          </pre>
-        </section>
-      </div>
+        </Card>
+      )}
+
+      {subTab === 'publish' && (
+        <div className="max-w-3xl space-y-4">
+          <Callout
+            size="sm"
+            tone="info"
+            title="Publication en 2 étapes"
+            description="Télécharge d’abord l’archive .zip ci-dessus, décompresse-la dans un dossier vide, puis exécute les commandes Git ci-dessous pour pousser sur GitHub."
+            actionLabel="Télécharger .zip"
+            onAction={onDownloadZip}
+          />
+
+          <Card padding="lg">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Terminal className="h-4 w-4 text-[var(--mr-text-secondary)]" />
+                <h2 className="font-display text-sm font-semibold text-[var(--mr-text-primary)]">
+                  Commandes Git pour {repoSlug}
+                </h2>
+              </div>
+              <CopyButton
+                value={gitCommands}
+                label="Copier les commandes"
+                copiedLabel="Copié"
+                size="sm"
+                variant="outline"
+              />
+            </div>
+
+            <pre className="overflow-x-auto rounded-lg border border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)] p-4 font-mono text-xs leading-relaxed text-[var(--mr-text-primary)]">
+              <code>{gitCommands}</code>
+            </pre>
+          </Card>
+        </div>
+      )}
     </div>
   );
 }

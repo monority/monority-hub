@@ -222,6 +222,8 @@ export interface RepoEntry {
   summary: string;
   homepage?: string;
   localPath?: string;
+  localScannedAt?: string;
+  localDepsCount?: number;
   installedVersion?: string;
   latestVersion: string;
   releaseUrl?: string;
@@ -266,9 +268,18 @@ export interface GeneratedRepoFile {
   editableField?: 'docMarkdown' | 'licenseText';
 }
 
+export type PrimaryWorkspace =
+  | 'overview'
+  | 'projects'
+  | 'env'
+  | 'services'
+  | 'mods'
+  | 'tools';
+
 export type ActiveSection =
   | 'overview'
   | 'projects'
+  | 'pc-sync'
   | 'releases'
   | 'dependencies'
   | 'env'

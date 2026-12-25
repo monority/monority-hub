@@ -8,6 +8,11 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-react';
+import { Button } from '@monority/ui/button';
+import { Card } from '@monority/ui/card';
+import { EmptyState } from '@monority/ui/empty-state';
+import { Input } from '@monority/ui/input';
+import { Select } from '@monority/ui/select';
 import {
   createChecklistFromTemplate,
   RELEASE_CHECKLIST_TEMPLATES,
@@ -108,77 +113,77 @@ export function ReleaseBoardView({
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="font-display text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+        <h1 className="font-display text-2xl font-bold tracking-tight text-[var(--mr-text-primary)]">
           Kanban & Checklists de Releases
         </h1>
-        <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+        <p className="mt-1 text-sm text-[var(--mr-text-secondary)]">
           Suis chaque cycle de version étape par étape avec des checklists réutilisables par type de projet.
         </p>
       </div>
 
       {/* Start or reset a release cycle */}
-      <form
-        onSubmit={handleStartCycle}
-        className="grid grid-cols-1 gap-3 rounded-lg border border-zinc-200 bg-white p-4 sm:grid-cols-6 dark:border-zinc-800 dark:bg-zinc-900"
-      >
-        <select
-          value={selectedProjectId}
-          onChange={(e) => setSelectedProjectId(e.target.value)}
-          className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 sm:col-span-2 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-        >
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name} {p.releaseBoard ? `(en cours : ${p.releaseBoard.targetVersion})` : ''}
-            </option>
-          ))}
-        </select>
-
-        <input
-          type="text"
-          value={targetVersion}
-          onChange={(e) => setTargetVersion(e.target.value)}
-          placeholder="Version cible (ex. v1.0.1)"
-          className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-xs text-zinc-900 sm:col-span-1 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-        />
-
-        <select
-          value={templateKey}
-          onChange={(e) =>
-            setTemplateKey(e.target.value as keyof typeof RELEASE_CHECKLIST_TEMPLATES)
-          }
-          className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 sm:col-span-2 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-        >
-          {(
-            Object.keys(RELEASE_CHECKLIST_TEMPLATES) as Array<
-              keyof typeof RELEASE_CHECKLIST_TEMPLATES
+      <Card padding="md">
+        <form onSubmit={handleStartCycle} className="grid grid-cols-1 gap-3 sm:grid-cols-6">
+          <div className="sm:col-span-2">
+            <Select
+              size="sm"
+              value={selectedProjectId}
+              onChange={(e) => setSelectedProjectId(e.target.value)}
+              options={projects.map((p) => ({
+                value: p.id,
+                label: `${p.name}${p.releaseBoard ? ` (${p.releaseBoard.targetVersion})` : ''}`,
+              }))}
+            />
+          </div>
+          <div className="sm:col-span-1">
+            <Input
+              size="sm"
+              value={targetVersion}
+              onChange={(e) => setTargetVersion(e.target.value)}
+              placeholder="v1.0.1"
+              inputClassName="font-mono"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <Select
+              size="sm"
+              value={templateKey}
+              onChange={(e) =>
+                setTemplateKey(e.target.value as keyof typeof RELEASE_CHECKLIST_TEMPLATES)
+              }
+              options={(
+                Object.keys(RELEASE_CHECKLIST_TEMPLATES) as Array<
+                  keyof typeof RELEASE_CHECKLIST_TEMPLATES
+                >
+              ).map((k) => ({
+                value: k,
+                label: `Modèle : ${RELEASE_CHECKLIST_TEMPLATES[k].label}`,
+              }))}
+            />
+          </div>
+          <div>
+            <Button
+              type="submit"
+              size="sm"
+              variant="primary"
+              fullWidth
+              iconLeading={<Plus className="h-3.5 w-3.5" />}
             >
-          ).map((k) => (
-            <option key={k} value={k}>
-              Modèle : {RELEASE_CHECKLIST_TEMPLATES[k].label}
-            </option>
-          ))}
-        </select>
-
-        <button
-          type="submit"
-          className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          <span>Lancer cycle</span>
-        </button>
-      </form>
+              Lancer cycle
+            </Button>
+          </div>
+        </form>
+      </Card>
 
       {/* 4-column Kanban board */}
       {boardProjects.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-lg border border-zinc-200 bg-white px-6 py-12 text-center dark:border-zinc-800 dark:bg-zinc-900">
-          <Kanban className="h-6 w-6 text-zinc-400" />
-          <p className="mt-2 text-sm font-medium text-zinc-900 dark:text-zinc-100">
-            Aucun cycle de release actif
-          </p>
-          <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-            Sélectionne un projet ci-dessus pour démarrer sa checklist de publication.
-          </p>
-        </div>
+        <Card padding="lg">
+          <EmptyState
+            icon={<Kanban className="h-6 w-6 text-[var(--mr-text-tertiary)]" />}
+            title="Aucun cycle de release actif"
+            description="Sélectionne un projet ci-dessus pour démarrer sa checklist de publication."
+          />
+        </Card>
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
           {STAGES.map((stage, stageIdx) => {
@@ -186,27 +191,24 @@ export function ReleaseBoardView({
               (p) => p.releaseBoard?.stage === stage.id
             );
             return (
-              <div
-                key={stage.id}
-                className="flex flex-col rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
-              >
-                <div className="flex items-center justify-between border-b border-zinc-200 px-3.5 py-2.5 dark:border-zinc-800">
+              <Card key={stage.id} padding="none" className="flex flex-col overflow-hidden">
+                <div className="flex items-center justify-between border-b border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)] px-3.5 py-2.5">
                   <div>
-                    <h2 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                    <h2 className="text-xs font-semibold text-[var(--mr-text-primary)]">
                       {stage.label}
                     </h2>
-                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    <p className="text-[11px] text-[var(--mr-text-secondary)]">
                       {stage.subtitle}
                     </p>
                   </div>
-                  <span className="font-mono text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
+                  <span className="font-mono text-xs tabular-nums text-[var(--mr-text-secondary)]">
                     {columnProjects.length}
                   </span>
                 </div>
 
-                <div className="flex-1 divide-y divide-zinc-200 dark:divide-zinc-800">
+                <div className="flex-1 divide-y divide-[var(--mr-border-subtle)]">
                   {columnProjects.length === 0 ? (
-                    <p className="px-3.5 py-6 text-center text-[11px] text-zinc-400 dark:text-zinc-500">
+                    <p className="px-3.5 py-6 text-center text-[11px] text-[var(--mr-text-tertiary)]">
                       Vide
                     </p>
                   ) : (
@@ -221,11 +223,11 @@ export function ReleaseBoardView({
                               <button
                                 type="button"
                                 onClick={() => onSelectProject(project.id)}
-                                className="truncate text-left text-xs font-semibold text-zinc-900 hover:underline dark:text-zinc-100"
+                                className="truncate text-left text-xs font-semibold text-[var(--mr-text-primary)] hover:underline"
                               >
                                 {project.name}
                               </button>
-                              <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+                              <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-[var(--mr-text-secondary)]">
                                 <input
                                   type="text"
                                   value={board.targetVersion}
@@ -235,7 +237,7 @@ export function ReleaseBoardView({
                                       targetVersion: e.target.value,
                                     }))
                                   }
-                                  className="w-20 rounded border border-transparent bg-transparent px-1 py-0.5 font-mono text-[11px] text-zinc-700 hover:border-zinc-200 focus:border-zinc-300 focus:bg-white dark:text-zinc-300 dark:hover:border-zinc-700 dark:focus:bg-zinc-950"
+                                  className="w-20 rounded border border-transparent bg-transparent px-1 py-0.5 font-mono text-[11px] text-[var(--mr-text-primary)] hover:border-[var(--mr-border-default)] focus:border-[var(--mr-accent-solid)] focus:bg-[var(--mr-bg-sunken)]"
                                 />
                                 <span>·</span>
                                 <span className="tabular-nums">
@@ -245,28 +247,30 @@ export function ReleaseBoardView({
                             </div>
 
                             <div className="flex shrink-0 items-center gap-0.5">
-                              <button
-                                type="button"
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                iconOnly
                                 onClick={() => resetCycle(project)}
                                 title="Réinitialiser la checklist"
-                                className="rounded p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
-                              >
-                                <RotateCcw className="h-3 w-3" />
-                              </button>
-                              <button
-                                type="button"
+                                aria-label="Réinitialiser"
+                                iconLeading={<RotateCcw className="h-3 w-3" />}
+                              />
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                tone="danger"
+                                iconOnly
                                 onClick={() =>
                                   onUpdateProject(project.id, { releaseBoard: undefined })
                                 }
                                 title="Retirer du tableau"
-                                className="rounded p-1 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
-                              >
-                                <Trash2 className="h-3 w-3" />
-                              </button>
+                                aria-label="Retirer"
+                                iconLeading={<Trash2 className="h-3 w-3" />}
+                              />
                             </div>
                           </div>
 
-                          {/* Checklist */}
                           <ul className="space-y-1.5">
                             {board.checklist.map((item) => (
                               <li
@@ -282,7 +286,7 @@ export function ReleaseBoardView({
                                     className={`mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
                                       item.done
                                         ? 'border-emerald-600 bg-emerald-600 text-white'
-                                        : 'border-zinc-300 dark:border-zinc-600'
+                                        : 'border-[var(--mr-border-control)]'
                                     }`}
                                   >
                                     {item.done && <Check className="h-2.5 w-2.5" />}
@@ -290,8 +294,8 @@ export function ReleaseBoardView({
                                   <span
                                     className={
                                       item.done
-                                        ? 'text-zinc-400 line-through dark:text-zinc-500'
-                                        : 'text-zinc-700 dark:text-zinc-300'
+                                        ? 'text-[var(--mr-text-tertiary)] line-through'
+                                        : 'text-[var(--mr-text-primary)]'
                                     }
                                   >
                                     {item.label}
@@ -300,7 +304,7 @@ export function ReleaseBoardView({
                                 <button
                                   type="button"
                                   onClick={() => removeChecklistItem(project, item.id)}
-                                  className="opacity-0 text-zinc-400 hover:text-rose-600 group-hover:opacity-100"
+                                  className="text-[var(--mr-text-tertiary)] opacity-0 hover:text-rose-600 group-hover:opacity-100"
                                   aria-label="Supprimer l’étape"
                                 >
                                   <Trash2 className="h-3 w-3" />
@@ -309,7 +313,6 @@ export function ReleaseBoardView({
                             ))}
                           </ul>
 
-                          {/* Add custom step */}
                           <div className="flex gap-1">
                             <input
                               type="text"
@@ -327,45 +330,44 @@ export function ReleaseBoardView({
                                 }
                               }}
                               placeholder="Ajouter une étape…"
-                              className="min-w-0 flex-1 rounded border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                              className="min-w-0 flex-1 rounded border border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)] px-2 py-1 text-[11px] text-[var(--mr-text-primary)]"
                             />
-                            <button
-                              type="button"
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              iconOnly
                               onClick={() => addChecklistItem(project)}
-                              className="rounded border border-zinc-200 px-2 py-1 text-[11px] text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
                               aria-label="Ajouter"
-                            >
-                              <Plus className="h-3 w-3" />
-                            </button>
+                              iconLeading={<Plus className="h-3 w-3" />}
+                            />
                           </div>
 
-                          {/* Stage transition buttons */}
-                          <div className="flex items-center justify-between border-t border-zinc-100 pt-2 dark:border-zinc-800">
-                            <button
-                              type="button"
+                          <div className="flex items-center justify-between border-t border-[var(--mr-border-subtle)] pt-2">
+                            <Button
+                              size="sm"
+                              variant="ghost"
                               disabled={stageIdx === 0}
                               onClick={() => moveStage(project, -1)}
-                              className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-900 disabled:opacity-30 dark:text-zinc-400 dark:hover:text-zinc-100"
+                              iconLeading={<ArrowLeft className="h-3 w-3" />}
                             >
-                              <ArrowLeft className="h-3 w-3" />
-                              <span>Reculer</span>
-                            </button>
-                            <button
-                              type="button"
+                              Reculer
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
                               disabled={stageIdx === STAGES.length - 1}
                               onClick={() => moveStage(project, 1)}
-                              className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-700 hover:text-zinc-950 disabled:opacity-30 dark:text-zinc-300 dark:hover:text-zinc-100"
+                              iconTrailing={<ArrowRight className="h-3 w-3" />}
                             >
-                              <span>Avancer</span>
-                              <ArrowRight className="h-3 w-3" />
-                            </button>
+                              Avancer
+                            </Button>
                           </div>
                         </div>
                       );
                     })
                   )}
                 </div>
-              </div>
+              </Card>
             );
           })}
         </div>
