@@ -28,10 +28,13 @@ import type { EnvVarEntry, RepoEntry } from '../types';
 interface PcGitHubDiffViewProps {
   projects: RepoEntry[];
   envVars: EnvVarEntry[];
+  workspacePath?: string;
+  scanningWorkspace: boolean;
   syncingIds: Set<string>;
   syncingAll: boolean;
   onSyncOne: (projectId: string) => void;
   onSyncAll: () => void;
+  onQuickScanWorkspace: () => void;
   onOpenLocalScanner: (projectId?: string) => void;
   onSelectProject: (projectId: string) => void;
 }
@@ -61,10 +64,13 @@ function statusMeta(status: PcGitHubStatus): {
 export function PcGitHubDiffView({
   projects,
   envVars,
+  workspacePath,
+  scanningWorkspace,
   syncingIds,
   syncingAll,
   onSyncOne,
   onSyncAll,
+  onQuickScanWorkspace,
   onOpenLocalScanner,
   onSelectProject,
 }: PcGitHubDiffViewProps) {
@@ -146,14 +152,35 @@ export function PcGitHubDiffView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="primary"
-            size="sm"
-            iconLeading={<FolderSearch className="h-3.5 w-3.5" />}
-            onClick={() => onOpenLocalScanner()}
-          >
-            Scanner un dossier PC
-          </Button>
+          {workspacePath ? (
+            <>
+              <Button
+                variant="primary"
+                size="sm"
+                loading={scanningWorkspace}
+                iconLeading={<FolderSearch className="h-3.5 w-3.5" />}
+                onClick={onQuickScanWorkspace}
+              >
+                Tout scanner (PC)
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => onOpenLocalScanner()}
+              >
+                Autre dossier
+              </Button>
+            </>
+          ) : (
+            <Button
+              variant="primary"
+              size="sm"
+              iconLeading={<FolderSearch className="h-3.5 w-3.5" />}
+              onClick={() => onOpenLocalScanner()}
+            >
+              Scanner mon PC
+            </Button>
+          )}
           <Button
             variant="outline"
             size="sm"

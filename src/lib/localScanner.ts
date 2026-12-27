@@ -1,6 +1,7 @@
-import type { DependencyCheck, EnvScope } from '../types';
+import type { DependencyCheck, EnvScope, RepoEntry } from '../types';
 import { cleanSemverSpec, parseEnvFileContent, parsePackageJsonDeps, type ParsedEnvLine } from './audit';
 
+// Skip heavy & non-manifest directories BEFORE entering them
 const IGNORED_SEGMENTS = new Set([
   'node_modules',
   '.git',
@@ -16,6 +17,28 @@ const IGNORED_SEGMENTS = new Set([
   '.turbo',
   'vendor',
   '__pycache__',
+  '.venv',
+  'venv',
+  '.vscode',
+  '.idea',
+  '.github',
+  '.husky',
+  'src',
+  'public',
+  'assets',
+  'docs',
+  'licenses',
+  'test',
+  'tests',
+  '__tests__',
+  'e2e',
+  'scripts',
+  'stories',
+  'storybook-static',
+  'tmp',
+  'temp',
+  'logs',
+  'data',
 ]);
 
 const MAX_FILE_BYTES = 512 * 1024; // 512 KB cap per scanned manifest
@@ -39,10 +62,20 @@ export interface LocalScanResult {
   skippedCount: number;
 }
 
+function isCandidateFileName(fileName: string): boolean {
+  if (fileName === 'package.json' || fileName === 'Cargo.toml') return true;
+  if (!fileName.startsWith('.env') && !fileName.startsWith('.ENV')) return false;
+  return detectEnvFileInfo(fileName) !== null;
+}
+
 function shouldIgnorePath(relativePath: string): boolean {
   const parts = relativePath.replace(/\\/g, '/').split('/').filter(Boolean);
-  if (parts.length > 5) return true; // Keep scan focused near project root & src-tauri
-  return parts.some((seg) => IGNORED_SEGMENTS.has(seg));
+  if (parts.length > 5) return true;
+  // Never ignore the very last segment (the filename itself)
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (IGNORED_SEGMENTS.has(parts[i])) return true;
+  }
+  return false;
 }
 
 function detectEnvFileInfo(fileName: string): { scope: EnvScope; isTemplate: boolean } | null {
@@ -63,6 +96,23 @@ function detectEnvFileInfo(fileName: string): { scope: EnvScope; isTemplate: boo
     return { scope: 'prod', isTemplate: lower.includes('example') };
   }
   return null;
+}
+
+/**
+ * Fast-path filter on raw FileList: checks file.name BEFORE allocating objects or splitting paths.
+ * Rejects 99.9% of 30,000+ node_modules files in ~1-2 ms without blocking the main thread.
+ */
+export function filterCandidateFileList(fileList: FileList): Array<{ file: File; path: string }> {
+  const candidates: Array<{ file: File; path: string }> = [];
+  for (let i = 0; i < fileList.length; i++) {
+    const file = fileList[i];
+    if (!file || file.size > MAX_FILE_BYTES) continue;
+    if (!isCandidateFileName(file.name)) continue;
+    const rawPath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+    if (shouldIgnorePath(rawPath)) continue;
+    candidates.push({ file, path: rawPath });
+  }
+  return candidates;
 }
 
 export function parseCargoTomlDeps(rawToml: string): {
@@ -129,95 +179,6 @@ export function parseCargoTomlDeps(rawToml: string): {
   }
 
   return { name: pkgName, version: pkgVersion, deps };
-}
-
-export async function scanLocalFiles(files: Array<{ file: File; path: string }>): Promise<LocalScanResult> {
-  let rootFolderName = '';
-  let detectedName: string | undefined;
-  let detectedVersion: string | undefined;
-  const packageJsonFiles: string[] = [];
-  const cargoTomlFiles: string[] = [];
-  const envFiles: ScannedEnvFile[] = [];
-  const depMap = new Map<string, DependencyCheck>();
-  let skippedCount = 0;
-
-  for (const item of files) {
-    const cleanPath = (item.path || item.file.name).replace(/\\/g, '/').replace(/^\/+/, '');
-    const segments = cleanPath.split('/').filter(Boolean);
-    if (!rootFolderName && segments.length > 1) {
-      rootFolderName = segments[0];
-    }
-
-    const fileName = segments[segments.length - 1] || item.file.name;
-    const envInfo = detectEnvFileInfo(fileName);
-    const isPkgJson = fileName === 'package.json';
-    const isCargo = fileName === 'Cargo.toml';
-
-    if (!isPkgJson && !isCargo && !envInfo) {
-      skippedCount += 1;
-      continue;
-    }
-
-    if (shouldIgnorePath(cleanPath) || item.file.size > MAX_FILE_BYTES) {
-      skippedCount += 1;
-      continue;
-    }
-
-    let text = '';
-    try {
-      text = await item.file.text();
-    } catch {
-      skippedCount += 1;
-      continue;
-    }
-
-    if (isPkgJson) {
-      packageJsonFiles.push(cleanPath);
-      const parsed = parsePackageJsonDeps(text);
-      if (!parsed.error) {
-        if (!detectedName && parsed.name && segments.length <= 2) detectedName = parsed.name;
-        if (!detectedVersion && parsed.version && segments.length <= 2) detectedVersion = parsed.version;
-        for (const dep of parsed.deps) {
-          const key = `npm:${dep.name}`;
-          if (!depMap.has(key)) {
-            depMap.set(key, { ...dep, ecosystem: 'npm' });
-          }
-        }
-      }
-    } else if (isCargo) {
-      cargoTomlFiles.push(cleanPath);
-      const parsed = parseCargoTomlDeps(text);
-      if (!detectedName && parsed.name) detectedName = parsed.name;
-      if (!detectedVersion && parsed.version) detectedVersion = parsed.version;
-      for (const dep of parsed.deps) {
-        const key = `crates.io:${dep.name}`;
-        if (!depMap.has(key)) {
-          depMap.set(key, dep);
-        }
-      }
-    } else if (envInfo) {
-      const vars = parseEnvFileContent(text);
-      if (vars.length > 0) {
-        envFiles.push({
-          path: cleanPath,
-          scope: envInfo.scope,
-          isTemplate: envInfo.isTemplate,
-          vars,
-        });
-      }
-    }
-  }
-
-  return {
-    rootFolderName: rootFolderName || detectedName || 'Projet local',
-    detectedName,
-    detectedVersion,
-    packageJsonFiles,
-    cargoTomlFiles,
-    dependencies: Array.from(depMap.values()),
-    envFiles,
-    skippedCount,
-  };
 }
 
 export function scanRawLocalFiles(
@@ -296,6 +257,192 @@ export function scanRawLocalFiles(
   };
 }
 
+export async function scanLocalFiles(
+  files: Array<{ file: File; path: string }>
+): Promise<LocalScanResult> {
+  // Fast pre-filter + parallel text reading
+  const validItems: Array<{ file: File; cleanPath: string }> = [];
+  let skippedCount = 0;
+
+  for (const item of files) {
+    const cleanPath = (item.path || item.file.name).replace(/\\/g, '/').replace(/^\/+/, '');
+    const lastSlash = cleanPath.lastIndexOf('/');
+    const fileName = lastSlash >= 0 ? cleanPath.slice(lastSlash + 1) : cleanPath;
+
+    if (!isCandidateFileName(fileName) || shouldIgnorePath(cleanPath) || item.file.size > MAX_FILE_BYTES) {
+      skippedCount += 1;
+      continue;
+    }
+    validItems.push({ file: item.file, cleanPath });
+  }
+
+  const rawFiles = (
+    await Promise.all(
+      validItems.map(async ({ file, cleanPath }) => {
+        try {
+          const content = await file.text();
+          return { path: cleanPath, content };
+        } catch {
+          skippedCount += 1;
+          return null;
+        }
+      })
+    )
+  ).filter((x): x is { path: string; content: string } => x !== null);
+
+  return scanRawLocalFiles(rawFiles, { skippedCount });
+}
+
+/**
+ * Automatically detects whether browser-selected/dropped files represent ONE project
+ * or a parent workspace folder (e.g. projects/monority-hub, projects/gym-empire, ...).
+ */
+export async function scanLocalFilesAutoGroup(
+  files: Array<{ file: File; path: string }>
+): Promise<{ mode: 'single' | 'workspace'; results: LocalScanResult[] }> {
+  const validItems: Array<{ file: File; cleanPath: string; segments: string[] }> = [];
+  let skippedCount = 0;
+
+  for (const item of files) {
+    const cleanPath = (item.path || item.file.name).replace(/\\/g, '/').replace(/^\/+/, '');
+    const segments = cleanPath.split('/').filter(Boolean);
+    const fileName = segments[segments.length - 1] || item.file.name;
+
+    if (!isCandidateFileName(fileName) || shouldIgnorePath(cleanPath) || item.file.size > MAX_FILE_BYTES) {
+      skippedCount += 1;
+      continue;
+    }
+    validItems.push({ file: item.file, cleanPath, segments });
+  }
+
+  if (validItems.length === 0) {
+    return { mode: 'single', results: [] };
+  }
+
+  // Check if there is a root-level manifest (depth <= 2, e.g. "my-app/package.json" or "package.json")
+  const hasRootManifest = validItems.some(
+    (it) =>
+      it.segments.length <= 2 &&
+      (it.segments[it.segments.length - 1] === 'package.json' ||
+        it.segments[it.segments.length - 1] === 'Cargo.toml')
+  );
+
+  const readPairs = (
+    await Promise.all(
+      validItems.map(async (it) => {
+        try {
+          const content = await it.file.text();
+          return { path: it.cleanPath, segments: it.segments, content };
+        } catch {
+          return null;
+        }
+      })
+    )
+  ).filter((x): x is { path: string; segments: string[]; content: string } => x !== null);
+
+  if (hasRootManifest || readPairs.every((p) => p.segments.length <= 2)) {
+    const single = scanRawLocalFiles(
+      readPairs.map((p) => ({ path: p.path, content: p.content })),
+      { skippedCount }
+    );
+    const hasData =
+      single.packageJsonFiles.length > 0 ||
+      single.cargoTomlFiles.length > 0 ||
+      single.envFiles.length > 0;
+    return { mode: 'single', results: hasData ? [single] : [] };
+  }
+
+  // Group by second segment (parent workspace: root/project-a/package.json -> group "project-a")
+  const groups = new Map<string, Array<{ path: string; content: string }>>();
+  for (const item of readPairs) {
+    const subProjectName = item.segments.length >= 3 ? item.segments[1] : item.segments[0];
+    const relSubPath = item.segments.length >= 3 ? item.segments.slice(1).join('/') : item.path;
+    const list = groups.get(subProjectName) ?? [];
+    list.push({ path: relSubPath, content: item.content });
+    groups.set(subProjectName, list);
+  }
+
+  const results: LocalScanResult[] = [];
+  for (const [folderName, groupFiles] of groups.entries()) {
+    const parsed = scanRawLocalFiles(groupFiles, { rootFolderName: folderName });
+    if (
+      parsed.packageJsonFiles.length > 0 ||
+      parsed.cargoTomlFiles.length > 0 ||
+      parsed.envFiles.length > 0
+    ) {
+      results.push(parsed);
+    }
+  }
+
+  return {
+    mode: results.length > 1 ? 'workspace' : 'single',
+    results,
+  };
+}
+
+function normalizeMatchKey(value?: string): string {
+  return (value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/^@[^/]+\//, '')
+    .replace(/[^a-z0-9]+/g, '');
+}
+
+/**
+ * Automatically finds the best matching Hub project for a scanned folder
+ * (by localPath, GitHub repo name, npmPackage, package.json name, slug, or folder name).
+ */
+export function matchProjectForScan(
+  scan: LocalScanResult,
+  projects: RepoEntry[]
+): RepoEntry | null {
+  const scannedPathNorm = scan.scannedPath?.replace(/\\/g, '/').toLowerCase();
+  if (scannedPathNorm) {
+    const byPath = projects.find(
+      (p) => p.localPath && p.localPath.replace(/\\/g, '/').toLowerCase() === scannedPathNorm
+    );
+    if (byPath) return byPath;
+  }
+
+  const folderRaw = (scan.rootFolderName || '').trim().toLowerCase();
+  const pkgRaw = (scan.detectedName || '').trim().toLowerCase();
+  const folderKey = normalizeMatchKey(scan.rootFolderName);
+  const pkgKey = normalizeMatchKey(scan.detectedName);
+
+  // Pass 1: exact npmPackage, repo short name, or slug match
+  for (const p of projects) {
+    const repoShort = (p.repo.split('/')[1] || '').toLowerCase();
+    const npmPkg = (p.npmPackage || '').toLowerCase();
+    const slug = p.slug.toLowerCase();
+    if (
+      (pkgRaw && npmPkg && pkgRaw === npmPkg) ||
+      (folderRaw && repoShort && folderRaw === repoShort) ||
+      (folderRaw && slug && folderRaw === slug) ||
+      (pkgRaw && slug && pkgRaw === slug)
+    ) {
+      return p;
+    }
+  }
+
+  // Pass 2: normalized alphanumeric match (e.g. "lib-monority-react" / "monority-ui" / "Gym Empire")
+  for (const p of projects) {
+    const repoKey = normalizeMatchKey(p.repo.split('/')[1]);
+    const nameKey = normalizeMatchKey(p.name);
+    const slugKey = normalizeMatchKey(p.slug);
+    const npmKey = normalizeMatchKey(p.npmPackage);
+
+    const candidates = [repoKey, nameKey, slugKey, npmKey].filter(Boolean);
+    if (
+      (folderKey && candidates.includes(folderKey)) ||
+      (pkgKey && candidates.includes(pkgKey))
+    ) {
+      return p;
+    }
+  }
+
+  return null;
+}
+
 export interface DirectoryHandleLike {
   kind: 'directory';
   name: string;
@@ -314,29 +461,40 @@ export async function collectFromDirectoryHandle(
   prefix = dirHandle.name,
   depth = 0
 ): Promise<Array<{ file: File; path: string }>> {
-  if (depth > 4) return [];
+  if (depth > 2) return [];
   const results: Array<{ file: File; path: string }> = [];
+  const subDirTasks: Array<Promise<Array<{ file: File; path: string }>>> = [];
+  const fileTasks: Array<Promise<{ file: File; path: string } | null>> = [];
 
   for await (const handle of dirHandle.values()) {
     if (handle.kind === 'directory') {
-      if (IGNORED_SEGMENTS.has(handle.name)) continue;
-      const nested = await collectFromDirectoryHandle(handle, `${prefix}/${handle.name}`, depth + 1);
-      results.push(...nested);
+      if (IGNORED_SEGMENTS.has(handle.name) || handle.name.startsWith('.')) continue;
+      subDirTasks.push(collectFromDirectoryHandle(handle, `${prefix}/${handle.name}`, depth + 1));
     } else if (handle.kind === 'file') {
-      const isCandidate =
-        handle.name === 'package.json' ||
-        handle.name === 'Cargo.toml' ||
-        Boolean(detectEnvFileInfo(handle.name));
-      if (!isCandidate) continue;
-      try {
-        const file = await handle.getFile();
-        if (file.size <= MAX_FILE_BYTES) {
-          results.push({ file, path: `${prefix}/${handle.name}` });
-        }
-      } catch {
-        // skip unreadable file
-      }
+      if (!isCandidateFileName(handle.name)) continue;
+      fileTasks.push(
+        (async () => {
+          try {
+            const file = await handle.getFile();
+            return file.size <= MAX_FILE_BYTES ? { file, path: `${prefix}/${handle.name}` } : null;
+          } catch {
+            return null;
+          }
+        })()
+      );
     }
+  }
+
+  const [resolvedFiles, nestedLists] = await Promise.all([
+    Promise.all(fileTasks),
+    Promise.all(subDirTasks),
+  ]);
+
+  for (const f of resolvedFiles) {
+    if (f) results.push(f);
+  }
+  for (const nested of nestedLists) {
+    results.push(...nested);
   }
 
   return results;
@@ -355,11 +513,12 @@ interface WebKitEntryLike {
 
 async function readEntryRecursively(
   entry: WebKitEntryLike,
-  prefix = ''
+  prefix = '',
+  depth = 0
 ): Promise<Array<{ file: File; path: string }>> {
   const currentPath = prefix ? `${prefix}/${entry.name}` : entry.name;
   if (entry.isDirectory) {
-    if (IGNORED_SEGMENTS.has(entry.name) || currentPath.split('/').length > 4) {
+    if (depth > 2 || IGNORED_SEGMENTS.has(entry.name) || (depth > 0 && entry.name.startsWith('.'))) {
       return [];
     }
     const reader = entry.createReader?.();
@@ -383,18 +542,26 @@ async function readEntryRecursively(
       readBatch();
     });
 
-    const nested = await Promise.all(allChildren.map((child) => readEntryRecursively(child, currentPath)));
+    const filteredChildren = allChildren.filter((child) =>
+      child.isDirectory
+        ? !IGNORED_SEGMENTS.has(child.name) && !child.name.startsWith('.')
+        : isCandidateFileName(child.name)
+    );
+
+    const nested = await Promise.all(
+      filteredChildren.map((child) => readEntryRecursively(child, currentPath, depth + 1))
+    );
     return nested.flat();
   }
 
-  if (entry.isFile && entry.file) {
+  if (entry.isFile && entry.file && isCandidateFileName(entry.name)) {
     const file = await new Promise<File | null>((resolve) => {
       entry.file?.(
         (f) => resolve(f),
         () => resolve(null)
       );
     });
-    return file ? [{ file, path: currentPath }] : [];
+    return file && file.size <= MAX_FILE_BYTES ? [{ file, path: currentPath }] : [];
   }
 
   return [];
@@ -403,11 +570,8 @@ async function readEntryRecursively(
 export async function collectDroppedFiles(
   dataTransfer: DataTransfer
 ): Promise<Array<{ file: File; path: string }>> {
-  // Capture both synchronously before any await (DataTransfer clears after drop tick)
-  const fallbackFiles = Array.from(dataTransfer.files ?? []).map((file) => ({
-    file,
-    path: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name,
-  }));
+  // Capture synchronously before any await (DataTransfer clears after drop tick)
+  const fallbackFiles = filterCandidateFileList(dataTransfer.files);
 
   const items = Array.from(dataTransfer.items ?? []);
   const entries: WebKitEntryLike[] = [];

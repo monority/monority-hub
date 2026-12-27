@@ -14,7 +14,12 @@ import {
   parseGitHubRepo,
   pullGitHubUpdates,
 } from '../lib/github';
-import type { LocalScanResult } from '../lib/localScanner';
+import { scanLocalFolderServer } from '../lib/apiClient';
+import {
+  matchProjectForScan,
+  scanRawLocalFiles,
+  type LocalScanResult,
+} from '../lib/localScanner';
 import { generateRepositoryFiles } from '../lib/repoGenerator';
 import type {
   DependencyCheck,
@@ -34,11 +39,18 @@ function slugify(input: string): string {
   );
 }
 
+export interface LocalScanBatchItem {
+  targetProjectId: string | '__new__';
+  newProjectName: string;
+  result: LocalScanResult;
+}
+
 interface UseHubSyncParams {
   projects: RepoEntry[];
   setProjects: Dispatch<SetStateAction<RepoEntry[]>>;
   setEnvVars: Dispatch<SetStateAction<EnvVarEntry[]>>;
   config: HubRepoConfig;
+  setConfig: Dispatch<SetStateAction<HubRepoConfig>>;
   setSelectedProjectId: Dispatch<SetStateAction<string | null>>;
   setFeedback: Dispatch<SetStateAction<FeedbackState | null>>;
 }
@@ -48,6 +60,7 @@ export function useHubSync({
   setProjects,
   setEnvVars,
   config,
+  setConfig,
   setSelectedProjectId,
   setFeedback,
 }: UseHubSyncParams) {
@@ -56,6 +69,7 @@ export function useHubSync({
   const [syncingAll, setSyncingAll] = useState(false);
   const [auditingAllDeps, setAuditingAllDeps] = useState(false);
   const [scanningAccount, setScanningAccount] = useState(false);
+  const [scanningWorkspace, setScanningWorkspace] = useState(false);
   const [addingRepo, setAddingRepo] = useState(false);
   const [exportingZip, setExportingZip] = useState(false);
 
@@ -341,96 +355,245 @@ export function useHubSync({
     });
   };
 
-  const handleApplyLocalScan = async (payload: {
-    targetProjectId: string | '__new__';
-    newProjectName: string;
-    result: LocalScanResult;
+  const handleApplyLocalScanBatch = async (payload: {
+    items: LocalScanBatchItem[];
     importDeps: boolean;
     importEnv: boolean;
     runAuditAfter: boolean;
+    workspacePath?: string;
+    durationMs?: number;
   }) => {
-    const { result, importDeps, importEnv, runAuditAfter } = payload;
+    const { items, importDeps, importEnv, runAuditAfter, workspacePath, durationMs } = payload;
+    if (items.length === 0) return;
+
     const now = new Date().toISOString();
-    let projectId = payload.targetProjectId;
+    const createdEntries: RepoEntry[] = [];
+    const updatesById = new Map<string, LocalScanResult>();
+    const envMerges: Array<{ projectId: string; result: LocalScanResult }> = [];
+    const auditQueue: Array<{ projectId: string; deps: DependencyCheck[] }> = [];
 
-    if (projectId === '__new__') {
-      const id = `${slugify(payload.newProjectName)}-${Date.now().toString(36)}`;
-      const entry: RepoEntry = {
-        id,
-        slug: slugify(payload.newProjectName),
-        name: payload.newProjectName,
-        category: result.cargoTomlFiles.length > 0 ? 'app' : 'tool',
-        repo: '',
-        summary: `Projet local importé depuis ${result.rootFolderName}.`,
-        localPath: result.scannedPath || result.rootFolderName,
-        localScannedAt: now,
-        localDepsCount: result.dependencies.length,
-        installedVersion: result.detectedVersion ? `v${result.detectedVersion}` : undefined,
-        latestVersion: result.detectedVersion ? `v${result.detectedVersion}` : '—',
-        licenseSpdx: 'LICENSE',
-        licenseText: '',
-        docPath: 'README.md',
-        docMarkdown: `# ${payload.newProjectName}\n\nImporté localement depuis ${result.rootFolderName}.`,
-        releases: [],
-      };
-      setProjects((prev) => [entry, ...prev]);
-      projectId = id;
-      setSelectedProjectId(id);
+    let totalDepsCount = 0;
+    let totalEnvCount = 0;
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const { result } = item;
+      const initialDeps = importDeps ? result.dependencies : [];
+      totalDepsCount += initialDeps.length;
+
+      let projectId = item.targetProjectId;
+      if (projectId === '__new__') {
+        const cleanName = item.newProjectName.trim() || result.detectedName || result.rootFolderName;
+        const id = `${slugify(cleanName)}-${(Date.now() + i).toString(36)}`;
+        createdEntries.push({
+          id,
+          slug: slugify(cleanName),
+          name: cleanName,
+          category: result.cargoTomlFiles.length > 0 ? 'app' : 'tool',
+          repo: '',
+          summary: `Projet local importé depuis ${result.rootFolderName}.`,
+          localPath: result.scannedPath || result.rootFolderName,
+          localScannedAt: now,
+          localDepsCount: initialDeps.length,
+          installedVersion: result.detectedVersion ? `v${result.detectedVersion}` : undefined,
+          latestVersion: result.detectedVersion ? `v${result.detectedVersion}` : '—',
+          dependencies: initialDeps.length > 0 ? initialDeps : undefined,
+          depsCheckedAt: initialDeps.length > 0 ? now : undefined,
+          licenseSpdx: 'LICENSE',
+          licenseText: '',
+          docPath: 'README.md',
+          docMarkdown: `# ${cleanName}\n\nImporté localement depuis ${result.rootFolderName}.`,
+          releases: [],
+        });
+        projectId = id;
+      } else {
+        updatesById.set(projectId, result);
+      }
+
+      if (importEnv && result.envFiles.length > 0) {
+        totalEnvCount += result.envFiles.reduce((acc, ef) => acc + ef.vars.length, 0);
+        envMerges.push({ projectId, result });
+      }
+
+      if (importDeps && initialDeps.length > 0 && runAuditAfter) {
+        auditQueue.push({ projectId, deps: initialDeps });
+      }
     }
 
-    let finalDeps = result.dependencies;
-    let vulnCount = 0;
-    if (importDeps && finalDeps.length > 0 && runAuditAfter) {
-      const withNpm = await auditDependenciesAgainstNpm(finalDeps);
-      const osv = await auditVulnerabilitiesOsv(withNpm);
-      finalDeps = osv.deps;
-      vulnCount = osv.vulnCount;
+    // Remember workspace path automatically so future scans are 1-click
+    if (workspacePath && workspacePath.trim()) {
+      const cleanWsPath = workspacePath.trim();
+      setConfig((prev) =>
+        prev.localWorkspacePath === cleanWsPath ? prev : { ...prev, localWorkspacePath: cleanWsPath }
+      );
     }
 
-    // Always record localScannedAt, localPath, and detected local version for PC vs GitHub comparison
-    setProjects((prev) =>
-      prev.map((p) =>
-        p.id === projectId
-          ? {
-              ...p,
-              localScannedAt: now,
-              localPath: result.scannedPath || result.rootFolderName || p.localPath,
-              localDepsCount: importDeps ? finalDeps.length : p.localDepsCount,
-              installedVersion: result.detectedVersion
-                ? `v${result.detectedVersion}`
-                : p.installedVersion,
-              ...(importDeps && finalDeps.length > 0
-                ? {
-                    dependencies: finalDeps,
-                    depsCheckedAt: now,
-                    cveCheckedAt: runAuditAfter ? now : p.cveCheckedAt,
-                  }
-                : {}),
-            }
-          : p
-      )
-    );
+    // Single batched React state update for all projects (0 ms UI refresh)
+    setProjects((prev) => {
+      const updated = prev.map((p) => {
+        const res = updatesById.get(p.id);
+        if (!res) return p;
+        const initialDeps = importDeps ? res.dependencies : [];
+        return {
+          ...p,
+          localScannedAt: now,
+          localPath: res.scannedPath || res.rootFolderName || p.localPath,
+          localDepsCount: importDeps ? initialDeps.length : p.localDepsCount,
+          installedVersion: res.detectedVersion ? `v${res.detectedVersion}` : p.installedVersion,
+          ...(importDeps && initialDeps.length > 0
+            ? {
+                dependencies: initialDeps,
+                depsCheckedAt: now,
+              }
+            : {}),
+        };
+      });
+      return createdEntries.length > 0 ? [...createdEntries, ...updated] : updated;
+    });
 
-    let importedEnvCount = 0;
-    if (importEnv && result.envFiles.length > 0) {
+    if (createdEntries.length === 1 && items.length === 1) {
+      setSelectedProjectId(createdEntries[0].id);
+    }
+
+    // Single batched React state update for all .env files
+    if (envMerges.length > 0) {
       setEnvVars((prev) => {
         let next = prev;
-        for (const ef of result.envFiles) {
-          importedEnvCount += ef.vars.length;
-          next = mergeParsedEnvVars(next, ef.vars, projectId, ef.scope, ef.isTemplate);
+        for (const { projectId, result } of envMerges) {
+          for (const ef of result.envFiles) {
+            next = mergeParsedEnvVars(next, ef.vars, projectId, ef.scope, ef.isTemplate);
+          }
         }
         return next;
       });
     }
 
+    const speedNote = durationMs ? ` en ${durationMs} ms` : '';
+    const scopeLabel =
+      items.length === 1
+        ? items[0].result.rootFolderName
+        : `${items.length} projets`;
+
     setFeedback({
-      tone: vulnCount > 0 ? 'error' : 'success',
-      message: `Scan PC terminé (${result.rootFolderName}) : ${
-        importDeps ? `${finalDeps.length} dépendances` : '0 dép.'
-      }${runAuditAfter && importDeps ? ` (${vulnCount} CVE)` : ''} · ${
-        importEnv ? `${importedEnvCount} var. .env` : '0 .env'
-      }.`,
+      tone: 'success',
+      message: `Scan PC importé (${scopeLabel}${speedNote}) : ${totalDepsCount} dép. · ${totalEnvCount} var. .env${
+        auditQueue.length > 0 ? ' — audit npm/CVE en arrière-plan…' : '.'
+      }`,
     });
+
+    // Background npm + OSV.dev audit using shared npm TTL cache (never blocks modal or UI)
+    if (auditQueue.length > 0) {
+      void (async () => {
+        try {
+          const auditedByProject = new Map<string, DependencyCheck[]>();
+          let totalVulns = 0;
+
+          await Promise.all(
+            auditQueue.map(async ({ projectId, deps }) => {
+              const withNpm = await auditDependenciesAgainstNpm(deps);
+              const osv = await auditVulnerabilitiesOsv(withNpm);
+              auditedByProject.set(projectId, osv.deps);
+              totalVulns += osv.vulnCount;
+            })
+          );
+
+          const auditNow = new Date().toISOString();
+          setProjects((prev) =>
+            prev.map((p) => {
+              const auditedDeps = auditedByProject.get(p.id);
+              if (!auditedDeps) return p;
+              return {
+                ...p,
+                dependencies: auditedDeps,
+                depsCheckedAt: auditNow,
+                cveCheckedAt: auditNow,
+              };
+            })
+          );
+
+          setFeedback({
+            tone: totalVulns > 0 ? 'error' : 'success',
+            message: `Audit terminé (${scopeLabel}) : ${totalDepsCount} dép. vérifiées · ${totalVulns} CVE.`,
+          });
+        } catch {
+          // Keep already-imported local scan data intact
+        }
+      })();
+    }
+  };
+
+  const handleQuickScanWorkspace = async (pathOverride?: string): Promise<boolean> => {
+    const targetPath = (pathOverride ?? config.localWorkspacePath ?? '').trim();
+    if (!targetPath) return false;
+
+    setScanningWorkspace(true);
+    setFeedback(null);
+    try {
+      const res = await scanLocalFolderServer(targetPath);
+      if (res.error || !res.data) {
+        setFeedback({
+          tone: 'warning',
+          message: res.error || 'Impossible de scanner le dossier workspace configuré.',
+        });
+        return false;
+      }
+
+      const rawProjects =
+        res.data.projects.length > 0
+          ? res.data.projects
+          : res.data.files.length > 0
+            ? [
+                {
+                  folderName: res.data.rootFolderName,
+                  resolvedPath: res.data.resolvedPath,
+                  files: res.data.files,
+                  skippedCount: res.data.skippedCount,
+                },
+              ]
+            : [];
+
+      const batchItems: LocalScanBatchItem[] = [];
+      for (const proj of rawProjects) {
+        const parsed = scanRawLocalFiles(proj.files, {
+          rootFolderName: proj.folderName,
+          scannedPath: proj.resolvedPath,
+          skippedCount: proj.skippedCount,
+        });
+        if (
+          parsed.packageJsonFiles.length === 0 &&
+          parsed.cargoTomlFiles.length === 0 &&
+          parsed.envFiles.length === 0
+        ) {
+          continue;
+        }
+        const matched = matchProjectForScan(parsed, projects);
+        batchItems.push({
+          targetProjectId: matched ? matched.id : '__new__',
+          newProjectName: parsed.detectedName || parsed.rootFolderName,
+          result: parsed,
+        });
+      }
+
+      if (batchItems.length === 0) {
+        setFeedback({
+          tone: 'warning',
+          message: `Aucun package.json, Cargo.toml ou .env trouvé dans ${res.data.resolvedPath}.`,
+        });
+        return false;
+      }
+
+      await handleApplyLocalScanBatch({
+        items: batchItems,
+        importDeps: true,
+        importEnv: true,
+        runAuditAfter: true,
+        workspacePath: res.data.mode === 'workspace' ? res.data.resolvedPath : undefined,
+        durationMs: res.data.durationMs,
+      });
+      return true;
+    } finally {
+      setScanningWorkspace(false);
+    }
   };
 
   const handlePullEnvTemplateOne = async (projectId: string) => {
@@ -677,6 +840,7 @@ export function useHubSync({
     syncingAll,
     auditingAllDeps,
     scanningAccount,
+    scanningWorkspace,
     addingRepo,
     exportingZip,
     handleSyncOne,
@@ -685,7 +849,8 @@ export function useHubSync({
     handleAuditCveOneProject,
     handleAuditAllDeps,
     handleSaveProjectDeps,
-    handleApplyLocalScan,
+    handleApplyLocalScanBatch,
+    handleQuickScanWorkspace,
     handlePullEnvTemplateOne,
     handleAddGitHubRepo,
     handleAddManualProject,

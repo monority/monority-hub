@@ -252,6 +252,7 @@ export interface HubRepoConfig {
   title: string;
   description: string;
   owner: string;
+  localWorkspacePath?: string;
   enableDailyCron: boolean;
   cronHourUtc: number;
   syncDocs: boolean;

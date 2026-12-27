@@ -139,6 +139,7 @@ export function App() {
     setProjects: ws.setProjects,
     setEnvVars: ws.setEnvVars,
     config: ws.config,
+    setConfig: ws.setConfig,
     setSelectedProjectId: ws.setSelectedProjectId,
     setFeedback: ws.setFeedback,
   });
@@ -176,7 +177,7 @@ export function App() {
   };
 
   const handleOpenLocalScanner = (projectId?: string) => {
-    setScannerDefaultProjectId(projectId ?? ws.selectedProjectId ?? ws.projects[0]?.id ?? null);
+    setScannerDefaultProjectId(projectId ?? null);
     setScannerOpen(true);
   };
 
@@ -585,8 +586,11 @@ export function App() {
                   watchlist={ws.watchlist}
                   syncingAll={sync.syncingAll}
                   auditingAllDeps={sync.auditingAllDeps}
+                  scanningWorkspace={sync.scanningWorkspace}
+                  hasWorkspacePath={Boolean(ws.config.localWorkspacePath)}
                   onSyncAll={() => void sync.handleSyncAll()}
                   onAuditAllDeps={() => void sync.handleAuditAllDeps()}
+                  onQuickScanWorkspace={() => void sync.handleQuickScanWorkspace()}
                   onOpenLocalScanner={() => handleOpenLocalScanner()}
                   onNavigate={handleNavigate}
                   onSelectProject={handleSelectProjectAndOpen}
@@ -621,10 +625,13 @@ export function App() {
                 <PcGitHubDiffView
                   projects={ws.projects}
                   envVars={ws.envVars}
+                  workspacePath={ws.config.localWorkspacePath}
+                  scanningWorkspace={sync.scanningWorkspace}
                   syncingIds={sync.syncingIds}
                   syncingAll={sync.syncingAll}
                   onSyncOne={(id) => void sync.handleSyncOne(id)}
                   onSyncAll={() => void sync.handleSyncAll()}
+                  onQuickScanWorkspace={() => void sync.handleQuickScanWorkspace()}
                   onOpenLocalScanner={handleOpenLocalScanner}
                   onSelectProject={handleSelectProjectAndOpen}
                 />
@@ -750,9 +757,10 @@ export function App() {
       <LocalScanModal
         open={scannerOpen}
         projects={ws.projects}
+        workspacePath={ws.config.localWorkspacePath}
         defaultProjectId={scannerDefaultProjectId}
         onClose={() => setScannerOpen(false)}
-        onApplyScan={sync.handleApplyLocalScan}
+        onApplyBatch={sync.handleApplyLocalScanBatch}
       />
 
       {/* Encrypted Vault Backup Modal */}

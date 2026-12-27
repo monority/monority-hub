@@ -99,19 +99,49 @@ export function parsePackageJsonDeps(rawJson: string): {
   }
 }
 
+const NPM_CACHE_TTL_MS = 10 * 60 * 1000;
+const npmLatestCache = new Map<string, { value: string | null; expiresAt: number }>();
+const npmInflight = new Map<string, Promise<string | null>>();
+
 export async function fetchNpmLatestVersion(pkgName: string): Promise<string | null> {
   if (!pkgName || pkgName.startsWith('workspace:') || pkgName.startsWith('file:')) return null;
-  try {
-    const encoded = encodeURIComponent(pkgName).replace(/%40/g, '@');
-    const res = await fetch(`https://registry.npmjs.org/${encoded}/latest`, {
-      headers: { Accept: 'application/json' },
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { version?: string };
-    return data.version ? String(data.version) : null;
-  } catch {
-    return null;
+
+  const now = Date.now();
+  const cached = npmLatestCache.get(pkgName);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
   }
+
+  const pending = npmInflight.get(pkgName);
+  if (pending) return pending;
+
+  const req = (async () => {
+    const controller = new AbortController();
+    const timer = globalThis.setTimeout(() => controller.abort(), 3500);
+    try {
+      const encoded = encodeURIComponent(pkgName).replace(/%40/g, '@');
+      const res = await fetch(`https://registry.npmjs.org/${encoded}/latest`, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        npmLatestCache.set(pkgName, { value: null, expiresAt: Date.now() + 60_000 });
+        return null;
+      }
+      const data = (await res.json()) as { version?: string };
+      const value = data.version ? String(data.version) : null;
+      npmLatestCache.set(pkgName, { value, expiresAt: Date.now() + NPM_CACHE_TTL_MS });
+      return value;
+    } catch {
+      return null;
+    } finally {
+      globalThis.clearTimeout(timer);
+      npmInflight.delete(pkgName);
+    }
+  })();
+
+  npmInflight.set(pkgName, req);
+  return req;
 }
 
 export async function auditDependenciesAgainstNpm(
@@ -120,7 +150,7 @@ export async function auditDependenciesAgainstNpm(
 ): Promise<DependencyCheck[]> {
   const total = deps.length;
   const results: DependencyCheck[] = new Array(total);
-  const concurrency = 6;
+  const concurrency = 10;
   let cursor = 0;
   let completed = 0;
 
@@ -204,12 +234,16 @@ export async function auditVulnerabilitiesOsv(
     return { deps, vulnCount: 0 };
   }
 
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), 8000);
   try {
     const batchRes = await fetch('https://api.osv.dev/v1/querybatch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ queries }),
+      signal: controller.signal,
     });
+    globalThis.clearTimeout(timer);
 
     if (!batchRes.ok) {
       return { deps, vulnCount: 0, error: `Erreur OSV.dev (${batchRes.status}).` };
@@ -287,6 +321,8 @@ export async function auditVulnerabilitiesOsv(
     return { deps: updated, vulnCount };
   } catch {
     return { deps, vulnCount: 0, error: 'Impossible de joindre api.osv.dev.' };
+  } finally {
+    globalThis.clearTimeout(timer);
   }
 }
 

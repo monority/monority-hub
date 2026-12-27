@@ -42,8 +42,11 @@ interface OverviewViewProps {
   watchlist: WatchItem[];
   syncingAll: boolean;
   auditingAllDeps: boolean;
+  scanningWorkspace?: boolean;
+  hasWorkspacePath?: boolean;
   onSyncAll: () => void;
   onAuditAllDeps: () => void;
+  onQuickScanWorkspace?: () => void;
   onOpenLocalScanner: () => void;
   onNavigate: (section: ActiveSection) => void;
   onSelectProject: (projectId: string) => void;
@@ -68,8 +71,11 @@ export function OverviewView({
   watchlist,
   syncingAll,
   auditingAllDeps,
+  scanningWorkspace,
+  hasWorkspacePath,
   onSyncAll,
   onAuditAllDeps,
+  onQuickScanWorkspace,
   onOpenLocalScanner,
   onNavigate,
   onSelectProject,
@@ -309,10 +315,15 @@ export function OverviewView({
           <Button
             size="sm"
             variant="outline"
+            loading={Boolean(scanningWorkspace)}
             iconLeading={<FolderSearch className="h-3.5 w-3.5" />}
-            onClick={onOpenLocalScanner}
+            onClick={
+              hasWorkspacePath && onQuickScanWorkspace
+                ? onQuickScanWorkspace
+                : onOpenLocalScanner
+            }
           >
-            Scanner PC
+            {hasWorkspacePath ? 'Tout scanner (PC)' : 'Scanner PC'}
           </Button>
 
           <Button

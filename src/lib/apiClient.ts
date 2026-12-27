@@ -136,11 +136,21 @@ export async function runHttpTestServer(payload: {
   });
 }
 
-export interface ServerLocalScanResponse {
+export interface ServerScannedProject {
+  folderName: string;
   resolvedPath: string;
-  rootFolderName: string;
   files: Array<{ path: string; content: string }>;
   skippedCount: number;
+}
+
+export interface ServerLocalScanResponse {
+  mode: 'single' | 'workspace';
+  resolvedPath: string;
+  rootFolderName: string;
+  durationMs: number;
+  files: Array<{ path: string; content: string }>;
+  skippedCount: number;
+  projects: ServerScannedProject[];
 }
 
 export async function scanLocalFolderServer(folderPath: string) {

@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+// Skip heavy & non-manifest directories BEFORE entering them so scans finish in a few milliseconds
 const IGNORED_DIRS = new Set([
   'node_modules',
   '.git',
@@ -19,28 +20,66 @@ const IGNORED_DIRS = new Set([
   '__pycache__',
   '.venv',
   'venv',
+  '.vscode',
+  '.idea',
+  '.github',
+  '.husky',
+  'src',
+  'public',
+  'assets',
+  'docs',
+  'licenses',
+  'test',
+  'tests',
+  '__tests__',
+  'e2e',
+  'scripts',
+  'stories',
+  'storybook-static',
+  'android',
+  'ios',
+  'tmp',
+  'temp',
+  'logs',
+  'data',
 ]);
 
-const MAX_DEPTH = 4;
+// Subdirectories inside a project that commonly hold nested manifests (monorepos & Tauri apps)
+const MONOREPO_CONTAINER_DIRS = new Set(['apps', 'packages', 'services', 'crates', 'src-tauri']);
+
 const MAX_FILE_BYTES = 512 * 1024;
-const MAX_SCANNED_FILES = 60;
+const MAX_FILES_PER_PROJECT = 30;
+const MAX_WORKSPACE_PROJECTS = 40;
 
 export interface RawScannedManifestFile {
   path: string;
   content: string;
 }
 
-export interface ServerLocalScanPayload {
+export interface ServerScannedProject {
+  folderName: string;
   resolvedPath: string;
-  rootFolderName: string;
   files: RawScannedManifestFile[];
   skippedCount: number;
 }
 
+export interface ServerLocalScanPayload {
+  mode: 'single' | 'workspace';
+  resolvedPath: string;
+  rootFolderName: string;
+  durationMs: number;
+  /** Backwards-compatible flat list (populated for single-project scans) */
+  files: RawScannedManifestFile[];
+  skippedCount: number;
+  /** Always populated: 1 item for single project, N items for a parent projects workspace */
+  projects: ServerScannedProject[];
+}
+
 function isAllowedManifestOrEnv(fileName: string): boolean {
   if (fileName === 'package.json' || fileName === 'Cargo.toml') return true;
+  if (!fileName.startsWith('.env') && !fileName.startsWith('.ENV')) return false;
   const lower = fileName.toLowerCase();
-  if (
+  return (
     lower === '.env' ||
     lower === '.env.local' ||
     lower === '.env.example' ||
@@ -52,10 +91,7 @@ function isAllowedManifestOrEnv(fileName: string): boolean {
     lower.startsWith('.env.preview') ||
     lower.startsWith('.env.prod') ||
     lower.startsWith('.env.production')
-  ) {
-    return true;
-  }
-  return false;
+  );
 }
 
 function expandHomeDir(rawInput: string): string {
@@ -68,12 +104,154 @@ function expandHomeDir(rawInput: string): string {
   return trimmed;
 }
 
+async function readManifestFileSafe(
+  fullPath: string,
+  relPath: string
+): Promise<RawScannedManifestFile | null> {
+  try {
+    const st = await fs.stat(fullPath);
+    if (!st.isFile() || st.size > MAX_FILE_BYTES) return null;
+    const content = await fs.readFile(fullPath, 'utf8');
+    return { path: relPath, content };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Ultra-fast shallow scan of ONE project directory:
+ * - Reads root manifests & .env* in parallel
+ * - Only peeks into src-tauri / apps/* / packages/* / services/* / crates/* (never walks src/ or node_modules/)
+ */
+async function scanSingleProjectDir(
+  projectDir: string,
+  folderName: string
+): Promise<ServerScannedProject> {
+  const files: RawScannedManifestFile[] = [];
+  let skippedCount = 0;
+
+  let rootEntries;
+  try {
+    rootEntries = await fs.readdir(projectDir, { withFileTypes: true });
+  } catch {
+    return { folderName, resolvedPath: projectDir, files, skippedCount };
+  }
+
+  const readTasks: Array<Promise<RawScannedManifestFile | null>> = [];
+  const subDirsToInspect: Array<{ dirPath: string; prefix: string; isContainer: boolean }> = [];
+
+  for (const entry of rootEntries) {
+    if (entry.isSymbolicLink()) {
+      skippedCount += 1;
+      continue;
+    }
+
+    if (entry.isFile()) {
+      if (isAllowedManifestOrEnv(entry.name)) {
+        readTasks.push(
+          readManifestFileSafe(
+            path.join(projectDir, entry.name),
+            `${folderName}/${entry.name}`
+          )
+        );
+      } else {
+        skippedCount += 1;
+      }
+      continue;
+    }
+
+    if (entry.isDirectory()) {
+      if (IGNORED_DIRS.has(entry.name)) {
+        skippedCount += 1;
+        continue;
+      }
+      if (MONOREPO_CONTAINER_DIRS.has(entry.name)) {
+        subDirsToInspect.push({
+          dirPath: path.join(projectDir, entry.name),
+          prefix: `${folderName}/${entry.name}`,
+          isContainer: entry.name !== 'src-tauri',
+        });
+      }
+    }
+  }
+
+  // Inspect monorepo containers (apps/*, packages/*, src-tauri) in parallel
+  const nestedTasks = subDirsToInspect.map(async ({ dirPath, prefix, isContainer }) => {
+    let entries;
+    try {
+      entries = await fs.readdir(dirPath, { withFileTypes: true });
+    } catch {
+      return [] as RawScannedManifestFile[];
+    }
+
+    const nestedReads: Array<Promise<RawScannedManifestFile | null>> = [];
+
+    for (const child of entries) {
+      if (child.isSymbolicLink()) continue;
+
+      if (child.isFile() && isAllowedManifestOrEnv(child.name)) {
+        nestedReads.push(
+          readManifestFileSafe(path.join(dirPath, child.name), `${prefix}/${child.name}`)
+        );
+      } else if (isContainer && child.isDirectory() && !IGNORED_DIRS.has(child.name)) {
+        const pkgDir = path.join(dirPath, child.name);
+        nestedReads.push(
+          (async () => {
+            try {
+              const inner = await fs.readdir(pkgDir, { withFileTypes: true });
+              const found = await Promise.all(
+                inner
+                  .filter((e) => e.isFile() && !e.isSymbolicLink() && isAllowedManifestOrEnv(e.name))
+                  .slice(0, 6)
+                  .map((e) =>
+                    readManifestFileSafe(
+                      path.join(pkgDir, e.name),
+                      `${prefix}/${child.name}/${e.name}`
+                    )
+                  )
+              );
+              return found.find((x): x is RawScannedManifestFile => x !== null) ?? null;
+            } catch {
+              return null;
+            }
+          })()
+        );
+      }
+    }
+
+    const resolved = await Promise.all(nestedReads);
+    return resolved.filter((x): x is RawScannedManifestFile => x !== null);
+  });
+
+  const [rootFiles, nestedGroups] = await Promise.all([
+    Promise.all(readTasks),
+    Promise.all(nestedTasks),
+  ]);
+
+  for (const f of rootFiles) {
+    if (f && files.length < MAX_FILES_PER_PROJECT) files.push(f);
+  }
+  for (const group of nestedGroups) {
+    for (const f of group) {
+      if (files.length < MAX_FILES_PER_PROJECT) files.push(f);
+    }
+  }
+
+  return {
+    folderName,
+    resolvedPath: projectDir,
+    files,
+    skippedCount,
+  };
+}
+
 export async function scanLocalDirectoryOnServer(
   rawFolderPath: string
 ): Promise<ServerLocalScanPayload> {
+  const startedAt = performance.now();
   const expanded = expandHomeDir(rawFolderPath);
   if (!expanded) {
-    throw new Error('Renseigne un chemin de dossier local (ex. C:\\Users\\... ou ~/Desktop/Dev/...).');
+    throw new Error('Renseigne un chemin de dossier local (ex. C:\\Users\\...\\projects).');
   }
 
   const resolvedPath = path.resolve(expanded);
@@ -89,67 +267,52 @@ export async function scanLocalDirectoryOnServer(
   }
 
   const rootFolderName = path.basename(resolvedPath) || resolvedPath;
-  const collected: RawScannedManifestFile[] = [];
-  let skippedCount = 0;
 
-  async function walk(currentDir: string, relativePrefix: string, depth: number): Promise<void> {
-    if (depth > MAX_DEPTH || collected.length >= MAX_SCANNED_FILES) return;
-
-    let entries;
-    try {
-      entries = await fs.readdir(currentDir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-
-    for (const entry of entries) {
-      if (collected.length >= MAX_SCANNED_FILES) break;
-      if (entry.isSymbolicLink()) {
-        skippedCount += 1;
-        continue;
-      }
-
-      if (entry.isDirectory()) {
-        if (IGNORED_DIRS.has(entry.name)) {
-          skippedCount += 1;
-          continue;
-        }
-        const nextPrefix = relativePrefix ? `${relativePrefix}/${entry.name}` : entry.name;
-        await walk(path.join(currentDir, entry.name), nextPrefix, depth + 1);
-        continue;
-      }
-
-      if (!entry.isFile()) continue;
-
-      if (!isAllowedManifestOrEnv(entry.name)) {
-        skippedCount += 1;
-        continue;
-      }
-
-      const fullPath = path.join(currentDir, entry.name);
-      try {
-        const st = await fs.stat(fullPath);
-        if (st.size > MAX_FILE_BYTES) {
-          skippedCount += 1;
-          continue;
-        }
-        const content = await fs.readFile(fullPath, 'utf8');
-        const relPath = relativePrefix
-          ? `${rootFolderName}/${relativePrefix}/${entry.name}`
-          : `${rootFolderName}/${entry.name}`;
-        collected.push({ path: relPath, content });
-      } catch {
-        skippedCount += 1;
-      }
-    }
+  let topEntries;
+  try {
+    topEntries = await fs.readdir(resolvedPath, { withFileTypes: true });
+  } catch {
+    throw new Error(`Accès refusé au dossier : ${resolvedPath}`);
   }
 
-  await walk(resolvedPath, '', 0);
+  // Does this folder ITSELF look like a project (has package.json, Cargo.toml, or .env* at root)?
+  const hasRootManifest = topEntries.some(
+    (e) => e.isFile() && !e.isSymbolicLink() && isAllowedManifestOrEnv(e.name)
+  );
+
+  if (hasRootManifest) {
+    const single = await scanSingleProjectDir(resolvedPath, rootFolderName);
+    return {
+      mode: 'single',
+      resolvedPath,
+      rootFolderName,
+      durationMs: Math.max(1, Math.round(performance.now() - startedAt)),
+      files: single.files,
+      skippedCount: single.skippedCount,
+      projects: single.files.length > 0 ? [single] : [],
+    };
+  }
+
+  // Otherwise treat it as a parent workspace folder (e.g. C:\Users\monority\Desktop\Dev\projects)
+  // and scan all immediate child project folders in parallel!
+  const candidateDirs = topEntries
+    .filter((e) => e.isDirectory() && !e.isSymbolicLink() && !IGNORED_DIRS.has(e.name) && !e.name.startsWith('.'))
+    .slice(0, MAX_WORKSPACE_PROJECTS);
+
+  const scannedChildren = await Promise.all(
+    candidateDirs.map((dir) => scanSingleProjectDir(path.join(resolvedPath, dir.name), dir.name))
+  );
+
+  const detectedProjects = scannedChildren.filter((p) => p.files.length > 0);
+  const totalSkipped = scannedChildren.reduce((acc, p) => acc + p.skippedCount, 0);
 
   return {
+    mode: 'workspace',
     resolvedPath,
     rootFolderName,
-    files: collected,
-    skippedCount,
+    durationMs: Math.max(1, Math.round(performance.now() - startedAt)),
+    files: detectedProjects.length === 1 ? detectedProjects[0].files : [],
+    skippedCount: totalSkipped,
+    projects: detectedProjects,
   };
 }
