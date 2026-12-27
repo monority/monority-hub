@@ -6,6 +6,9 @@
   "scripts": {
     "dev": "tsx server.ts",
     "dev:local": "tsx server.ts --port=4173",
+    "dev:vite": "vite --port 4173 --strictPort",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
     "start": "node server.ts",
     "build": "vite build",
     "preview": "vite preview",
@@ -15,6 +18,8 @@
   "dependencies": {
     "@monority/ui": "^1.2.2",
     "@tailwindcss/vite": "^4.3.3",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/cli": "^2.13.1",
     "@vitejs/plugin-react": "^6.1.1",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",

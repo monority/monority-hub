@@ -15,7 +15,10 @@ import {
 } from './auth.ts';
 import { getEnvMasterPassword, IS_PROD } from './config.ts';
 import { runFullDomainScan } from './domainScanner.ts';
-import { scanLocalDirectoryOnServer } from './localScanner.ts';
+import {
+  detectLocalWorkspaceSuggestions,
+  scanLocalDirectoryOnServer,
+} from './localScanner.ts';
 import { readLimitedText, safeFetchWithRedirects } from './networkGuard.ts';
 import { getOrCreateVaultSalt, readDiskStore, writeDiskStore } from './store.ts';
 import { decryptStateEnvSecrets, encryptStateEnvSecrets } from './vaultCrypto.ts';
@@ -305,6 +308,16 @@ export function registerApiRoutes(app: Express): void {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'Échec de la requête HTTP.',
       });
+    }
+  });
+
+  // Local machine folder suggestions (only helpful when running on the user's own PC)
+  app.get('/api/local/info', requireAuth, async (_req, res) => {
+    try {
+      const info = await detectLocalWorkspaceSuggestions();
+      res.json(info);
+    } catch {
+      res.json({ platform: process.platform, homeDir: '', suggestedDirs: [] });
     }
   });
 

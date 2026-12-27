@@ -456,44 +456,82 @@ export interface DirectoryHandleLike {
   >;
 }
 
+const MAX_BROWSER_DIRS = 25;
+const MAX_BROWSER_FILES = 40;
+
+export function parseMultiProjectSnapshot(rawText: string): LocalScanResult[] | null {
+  const trimmed = rawText.trim();
+  if (!trimmed.startsWith('{') || !trimmed.includes('monorityScanV1')) return null;
+  try {
+    const parsed = JSON.parse(trimmed) as {
+      monorityScanV1?: boolean;
+      projects?: Array<{
+        folderName?: string;
+        resolvedPath?: string;
+        files?: Array<{ path: string; content: string }>;
+      }>;
+    };
+    if (!parsed.monorityScanV1 || !Array.isArray(parsed.projects)) return null;
+
+    const results: LocalScanResult[] = [];
+    for (const proj of parsed.projects.slice(0, 40)) {
+      if (!Array.isArray(proj.files) || proj.files.length === 0) continue;
+      const scanned = scanRawLocalFiles(proj.files, {
+        rootFolderName: proj.folderName || 'Projet local',
+        scannedPath: proj.resolvedPath,
+      });
+      if (
+        scanned.packageJsonFiles.length > 0 ||
+        scanned.cargoTomlFiles.length > 0 ||
+        scanned.envFiles.length > 0
+      ) {
+        results.push(scanned);
+      }
+    }
+    return results;
+  } catch {
+    return null;
+  }
+}
+
 export async function collectFromDirectoryHandle(
   dirHandle: DirectoryHandleLike,
   prefix = dirHandle.name,
-  depth = 0
+  depth = 0,
+  budget = { dirs: 0, files: 0 }
 ): Promise<Array<{ file: File; path: string }>> {
-  if (depth > 2) return [];
+  if (depth > 2 || budget.dirs >= MAX_BROWSER_DIRS || budget.files >= MAX_BROWSER_FILES) {
+    return [];
+  }
+  budget.dirs += 1;
+
   const results: Array<{ file: File; path: string }> = [];
-  const subDirTasks: Array<Promise<Array<{ file: File; path: string }>>> = [];
-  const fileTasks: Array<Promise<{ file: File; path: string } | null>> = [];
+  const subDirs: Array<{ handle: DirectoryHandleLike; nextPrefix: string }> = [];
 
   for await (const handle of dirHandle.values()) {
+    if (budget.files >= MAX_BROWSER_FILES) break;
     if (handle.kind === 'directory') {
       if (IGNORED_SEGMENTS.has(handle.name) || handle.name.startsWith('.')) continue;
-      subDirTasks.push(collectFromDirectoryHandle(handle, `${prefix}/${handle.name}`, depth + 1));
+      if (subDirs.length < MAX_BROWSER_DIRS) {
+        subDirs.push({ handle, nextPrefix: `${prefix}/${handle.name}` });
+      }
     } else if (handle.kind === 'file') {
       if (!isCandidateFileName(handle.name)) continue;
-      fileTasks.push(
-        (async () => {
-          try {
-            const file = await handle.getFile();
-            return file.size <= MAX_FILE_BYTES ? { file, path: `${prefix}/${handle.name}` } : null;
-          } catch {
-            return null;
-          }
-        })()
-      );
+      try {
+        const file = await handle.getFile();
+        if (file.size <= MAX_FILE_BYTES) {
+          budget.files += 1;
+          results.push({ file, path: `${prefix}/${handle.name}` });
+        }
+      } catch {
+        // skip unreadable file
+      }
     }
   }
 
-  const [resolvedFiles, nestedLists] = await Promise.all([
-    Promise.all(fileTasks),
-    Promise.all(subDirTasks),
-  ]);
-
-  for (const f of resolvedFiles) {
-    if (f) results.push(f);
-  }
-  for (const nested of nestedLists) {
+  for (const sub of subDirs) {
+    if (budget.dirs >= MAX_BROWSER_DIRS || budget.files >= MAX_BROWSER_FILES) break;
+    const nested = await collectFromDirectoryHandle(sub.handle, sub.nextPrefix, depth + 1, budget);
     results.push(...nested);
   }
 
@@ -514,19 +552,35 @@ interface WebKitEntryLike {
 async function readEntryRecursively(
   entry: WebKitEntryLike,
   prefix = '',
-  depth = 0
+  depth = 0,
+  budget = { dirs: 0, files: 0 }
 ): Promise<Array<{ file: File; path: string }>> {
+  if (budget.files >= MAX_BROWSER_FILES) return [];
+
   const currentPath = prefix ? `${prefix}/${entry.name}` : entry.name;
   if (entry.isDirectory) {
-    if (depth > 2 || IGNORED_SEGMENTS.has(entry.name) || (depth > 0 && entry.name.startsWith('.'))) {
+    if (
+      depth > 2 ||
+      budget.dirs >= MAX_BROWSER_DIRS ||
+      IGNORED_SEGMENTS.has(entry.name) ||
+      (depth > 0 && entry.name.startsWith('.'))
+    ) {
       return [];
     }
+    budget.dirs += 1;
+
     const reader = entry.createReader?.();
     if (!reader) return [];
 
     const allChildren: WebKitEntryLike[] = [];
     await new Promise<void>((resolve) => {
+      let rounds = 0;
       const readBatch = () => {
+        rounds += 1;
+        if (rounds > 20) {
+          resolve();
+          return;
+        }
         reader.readEntries(
           (batch) => {
             if (batch.length === 0) {
@@ -542,16 +596,31 @@ async function readEntryRecursively(
       readBatch();
     });
 
-    const filteredChildren = allChildren.filter((child) =>
-      child.isDirectory
-        ? !IGNORED_SEGMENTS.has(child.name) && !child.name.startsWith('.')
-        : isCandidateFileName(child.name)
-    );
+    const results: Array<{ file: File; path: string }> = [];
+    const subDirs: WebKitEntryLike[] = [];
 
-    const nested = await Promise.all(
-      filteredChildren.map((child) => readEntryRecursively(child, currentPath, depth + 1))
-    );
-    return nested.flat();
+    for (const child of allChildren) {
+      if (budget.files >= MAX_BROWSER_FILES) break;
+      if (child.isFile && isCandidateFileName(child.name)) {
+        const one = await readEntryRecursively(child, currentPath, depth + 1, budget);
+        results.push(...one);
+      } else if (
+        child.isDirectory &&
+        !IGNORED_SEGMENTS.has(child.name) &&
+        !child.name.startsWith('.')
+      ) {
+        subDirs.push(child);
+      }
+    }
+
+    // Sequential bounded traversal avoids memory spikes and tab freezes in Firefox/Zen
+    for (const dir of subDirs) {
+      if (budget.dirs >= MAX_BROWSER_DIRS || budget.files >= MAX_BROWSER_FILES) break;
+      const nested = await readEntryRecursively(dir, currentPath, depth + 1, budget);
+      results.push(...nested);
+    }
+
+    return results;
   }
 
   if (entry.isFile && entry.file && isCandidateFileName(entry.name)) {
@@ -561,7 +630,10 @@ async function readEntryRecursively(
         () => resolve(null)
       );
     });
-    return file && file.size <= MAX_FILE_BYTES ? [{ file, path: currentPath }] : [];
+    if (file && file.size <= MAX_FILE_BYTES) {
+      budget.files += 1;
+      return [{ file, path: currentPath }];
+    }
   }
 
   return [];
@@ -570,7 +642,6 @@ async function readEntryRecursively(
 export async function collectDroppedFiles(
   dataTransfer: DataTransfer
 ): Promise<Array<{ file: File; path: string }>> {
-  // Capture synchronously before any await (DataTransfer clears after drop tick)
   const fallbackFiles = filterCandidateFileList(dataTransfer.files);
 
   const items = Array.from(dataTransfer.items ?? []);
@@ -588,7 +659,13 @@ export async function collectDroppedFiles(
   }
 
   if (entries.length > 0) {
-    const collected = (await Promise.all(entries.map((entry) => readEntryRecursively(entry)))).flat();
+    const budget = { dirs: 0, files: 0 };
+    const collected: Array<{ file: File; path: string }> = [];
+    for (const entry of entries) {
+      if (budget.files >= MAX_BROWSER_FILES) break;
+      const chunk = await readEntryRecursively(entry, '', 0, budget);
+      collected.push(...chunk);
+    }
     if (collected.length > 0) return collected;
   }
 

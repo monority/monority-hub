@@ -1,28 +1,39 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Check,
+  ClipboardPaste,
   FileCode2,
   FolderOpen,
   FolderSearch,
   KeyRound,
   Package,
+  RotateCcw,
+  Terminal,
   Upload,
   Zap,
 } from 'lucide-react';
 import { Button } from '@monority/ui/button';
 import { Callout } from '@monority/ui/callout';
 import { Checkbox } from '@monority/ui/checkbox';
+import { CopyButton } from '@monority/ui/copy-button';
 import { Input } from '@monority/ui/input';
 import { Modal } from '@monority/ui/modal';
 import { Select } from '@monority/ui/select';
 import { Spinner } from '@monority/ui/spinner';
+import { Textarea } from '@monority/ui/textarea';
 import type { LocalScanBatchItem } from '../hooks/useHubSync';
-import { scanLocalFolderServer } from '../lib/apiClient';
+import {
+  fetchLocalEnvInfo,
+  isTauriRuntime,
+  pickLocalFolderNative,
+  scanLocalFolderServer,
+} from '../lib/apiClient';
 import {
   collectDroppedFiles,
   collectFromDirectoryHandle,
   filterCandidateFileList,
   matchProjectForScan,
+  parseMultiProjectSnapshot,
   scanLocalFilesAutoGroup,
   scanRawLocalFiles,
   type DirectoryHandleLike,
@@ -35,7 +46,6 @@ interface ScanPreviewItem {
   selected: boolean;
   targetProjectId: string | '__new__';
   newProjectName: string;
-  autoMatchedLabel: string | null;
   result: LocalScanResult;
 }
 
@@ -55,6 +65,16 @@ interface LocalScanModalProps {
   }) => Promise<void>;
 }
 
+// Fast, read-only Node one-liner (zero regex/$-escaping issues across PowerShell & cmd.exe)
+const WINDOWS_QUICK_SCAN_CMD = `node -e "const fs=require('fs'),p=require('path'),ok=n=>{const l=n.toLowerCase();return n==='package.json'||n==='Cargo.toml'||l==='.env'||l.startsWith('.env.')},read=d=>{const f=[];for(const e of fs.readdirSync(d,{withFileTypes:true}))if(e.isFile()&&ok(e.name))try{f.push({path:p.basename(d)+'/'+e.name,content:fs.readFileSync(p.join(d,e.name),'utf8')})}catch{}return f},root=process.cwd(),top=read(root),projs=top.length?[{folderName:p.basename(root),resolvedPath:root,files:top}]:fs.readdirSync(root,{withFileTypes:true}).filter(e=>e.isDirectory()&&!['node_modules','.git','target','dist','build'].includes(e.name)&&!e.name.startsWith('.')).map(e=>{const d=p.join(root,e.name);return{folderName:e.name,resolvedPath:d,files:read(d)}}).filter(x=>x.files.length);process.stdout.write(JSON.stringify({monorityScanV1:true,projects:projs}))" | clip`;
+
+function detectIsLocalMachine(): boolean {
+  if (isTauriRuntime()) return true;
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname;
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+}
+
 export function LocalScanModal({
   open,
   projects,
@@ -63,8 +83,12 @@ export function LocalScanModal({
   onClose,
   onApplyBatch,
 }: LocalScanModalProps) {
-  const folderInputId = useId();
-  const filesInputId = useId();
+  const isDesktopRust = isTauriRuntime();
+  const isLocalHost = detectIsLocalMachine();
+  const canUseDirPicker =
+    typeof window !== 'undefined' &&
+    typeof (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function' &&
+    window.self === window.top;
 
   const [dragging, setDragging] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -75,23 +99,15 @@ export function LocalScanModal({
   const [error, setError] = useState<string | null>(null);
 
   const [folderPathInput, setFolderPathInput] = useState('');
+  const [suggestedDirs, setSuggestedDirs] = useState<string[]>([]);
+  const [showCliHelper, setShowCliHelper] = useState(false);
+  const [pastedText, setPastedText] = useState('');
   const [showOptions, setShowOptions] = useState(false);
   const [importDeps, setImportDeps] = useState(true);
   const [importEnv, setImportEnv] = useState(true);
   const [runAuditAfter, setRunAuditAfter] = useState(true);
 
-  const folderInputRef = useRef<HTMLInputElement | null>(null);
-  const filesInputRef = useRef<HTMLInputElement | null>(null);
-  const resultRef = useRef<HTMLDivElement | null>(null);
   const wasOpenRef = useRef(false);
-
-  const bindFolderInputRef = useCallback((el: HTMLInputElement | null) => {
-    folderInputRef.current = el;
-    if (el) {
-      el.setAttribute('webkitdirectory', '');
-      el.setAttribute('directory', '');
-    }
-  }, []);
 
   useEffect(() => {
     if (open && !wasOpenRef.current) {
@@ -100,17 +116,24 @@ export function LocalScanModal({
       setPreviewItems([]);
       setDetectedWorkspacePath(undefined);
       setScanDurationMs(undefined);
+      setShowCliHelper(false);
+      setPastedText('');
       setShowOptions(false);
       setError(null);
+
+      if (isLocalHost) {
+        void fetchLocalEnvInfo().then((res) => {
+          if (res.data?.suggestedDirs) {
+            setSuggestedDirs(res.data.suggestedDirs);
+            if (!matched?.localPath && !workspacePath && res.data.suggestedDirs[0]) {
+              setFolderPathInput(res.data.suggestedDirs[0]);
+            }
+          }
+        });
+      }
     }
     wasOpenRef.current = open;
-  }, [open, defaultProjectId, projects, workspacePath]);
-
-  useEffect(() => {
-    if (previewItems.length > 0) {
-      resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
-  }, [previewItems.length]);
+  }, [open, defaultProjectId, projects, workspacePath, isLocalHost]);
 
   const buildPreviewItems = (results: LocalScanResult[]): ScanPreviewItem[] => {
     const forcedProject =
@@ -125,7 +148,6 @@ export function LocalScanModal({
         selected: true,
         targetProjectId: matched ? matched.id : '__new__',
         newProjectName: result.detectedName || result.rootFolderName,
-        autoMatchedLabel: matched ? matched.name : null,
         result,
       };
     });
@@ -159,8 +181,8 @@ export function LocalScanModal({
     }
   };
 
-  const runServerPathScan = async (autoImport: boolean) => {
-    const trimmed = folderPathInput.trim();
+  const runServerPathScan = async (autoImport: boolean, explicitPath?: string) => {
+    const trimmed = (explicitPath ?? folderPathInput).trim();
     if (!trimmed) {
       setError(
         'Colle le chemin de ton dossier projets (ex. C:\\Users\\monority\\Desktop\\Dev\\projects) ou d’un projet précis.'
@@ -173,7 +195,7 @@ export function LocalScanModal({
     try {
       const res = await scanLocalFolderServer(trimmed);
       if (res.error || !res.data) {
-        setError(res.error || 'Impossible de scanner ce chemin sur le serveur local.');
+        setError(res.error || 'Impossible de scanner ce chemin sur cette machine.');
         setPreviewItems([]);
         return;
       }
@@ -242,7 +264,7 @@ export function LocalScanModal({
 
       if (grouped.results.length === 0) {
         setError(
-          'Aucun fichier package.json, Cargo.toml ou .env* détecté dans la sélection (node_modules, target et .git sont ignorés).'
+          'Aucun fichier package.json, Cargo.toml ou .env* détecté dans la sélection.'
         );
         setPreviewItems([]);
         return;
@@ -258,40 +280,31 @@ export function LocalScanModal({
     }
   };
 
-  const canUseDirPicker =
-    typeof window !== 'undefined' &&
-    typeof (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function' &&
-    window.self === window.top;
-
-  const handlePickFolderClick = async () => {
+  const handlePickFolderApi = async () => {
     setError(null);
     const picker = (
       window as unknown as { showDirectoryPicker?: () => Promise<DirectoryHandleLike> }
     ).showDirectoryPicker;
+    if (!canUseDirPicker || typeof picker !== 'function') return;
 
-    if (canUseDirPicker && typeof picker === 'function') {
-      try {
-        const dirHandle = await picker();
-        setScanning(true);
-        const collected = await collectFromDirectoryHandle(dirHandle);
-        await processBrowserFiles(collected);
-        return;
-      } catch (err) {
-        setScanning(false);
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-      }
+    try {
+      const dirHandle = await picker();
+      setScanning(true);
+      const collected = await collectFromDirectoryHandle(dirHandle);
+      await processBrowserFiles(collected);
+    } catch (err) {
+      setScanning(false);
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setError('Sélection de dossier annulée ou bloquée par le navigateur.');
     }
-
-    folderInputRef.current?.click();
   };
 
   const handleFileInput = (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
-    // Ultra-fast pre-filter on raw FileList before allocating anything (30k files -> ~2 ms)
     const candidates = filterCandidateFileList(fileList);
     if (candidates.length === 0) {
       setError(
-        'Aucun package.json, Cargo.toml ou .env* trouvé dans ce dossier (node_modules, .git et target sont ignorés).'
+        `Aucun package.json, Cargo.toml ou .env* reconnu parmi les ${fileList.length} fichier(s) sélectionnés.`
       );
       setPreviewItems([]);
       return;
@@ -309,7 +322,7 @@ export function LocalScanModal({
       const collected = await collectDroppedFiles(e.dataTransfer);
       if (collected.length === 0) {
         setError(
-          'Aucun manifeste lisible reçu lors du glisser-déposer. Utilise le champ chemin ci-dessus ou « Choisir des fichiers ».'
+          'Aucun fichier package.json, Cargo.toml ou .env* reçu. Sélectionne directement ces fichiers ou utilise le scan express ci-dessous.'
         );
         return;
       }
@@ -321,16 +334,65 @@ export function LocalScanModal({
     }
   };
 
+  const parseTextContent = (rawInput: string) => {
+    const raw = rawInput.trim();
+    if (!raw) {
+      setError('Colle le résultat de la commande PC ou le contenu d’un package.json / Cargo.toml / .env.');
+      return;
+    }
+    setError(null);
+    const t0 = performance.now();
+
+    // 1. Check multi-project JSON snapshot generated by the 1-line PC command
+    const multi = parseMultiProjectSnapshot(raw);
+    if (multi) {
+      if (multi.length === 0) {
+        setError('Snapshot valide, mais aucun package.json, Cargo.toml ou .env* détecté dedans.');
+        return;
+      }
+      setDetectedWorkspacePath(undefined);
+      setScanDurationMs(Math.max(1, Math.round(performance.now() - t0)));
+      setPreviewItems(buildPreviewItems(multi));
+      return;
+    }
+
+    // 2. Otherwise parse raw package.json, Cargo.toml, or .env text directly
+    let fileName = '.env.local';
+    if (raw.startsWith('{')) {
+      fileName = 'package.json';
+    } else if (/^\[package\]/m.test(raw) || /^\[dependencies\]/m.test(raw)) {
+      fileName = 'Cargo.toml';
+    }
+
+    const parsed = scanRawLocalFiles([{ path: fileName, content: raw }], {
+      rootFolderName:
+        (defaultProjectId && projects.find((p) => p.id === defaultProjectId)?.slug) ||
+        'Projet collé',
+    });
+
+    if (
+      parsed.packageJsonFiles.length === 0 &&
+      parsed.cargoTomlFiles.length === 0 &&
+      parsed.envFiles.length === 0
+    ) {
+      setError(
+        'Contenu non reconnu : colle un snapshot Monority, un package.json valide, un Cargo.toml ou des lignes CLE=VALEUR.'
+      );
+      return;
+    }
+
+    setDetectedWorkspacePath(undefined);
+    setScanDurationMs(Math.max(1, Math.round(performance.now() - t0)));
+    setPreviewItems(buildPreviewItems([parsed]));
+  };
+
   const selectedCount = previewItems.filter((it) => it.selected).length;
   const totalDepsFound = previewItems
     .filter((it) => it.selected)
     .reduce((acc, it) => acc + it.result.dependencies.length, 0);
   const totalEnvFound = previewItems
     .filter((it) => it.selected)
-    .reduce(
-      (acc, it) => acc + it.result.envFiles.reduce((s, f) => s + f.vars.length, 0),
-      0
-    );
+    .reduce((acc, it) => acc + it.result.envFiles.reduce((s, f) => s + f.vars.length, 0), 0);
 
   return (
     <Modal
@@ -340,7 +402,11 @@ export function LocalScanModal({
       }}
       onClose={onClose}
       title="Scanner ton PC"
-      description="Colle ton dossier projets (tout scanner d'un coup) ou un dossier unique — tout est associé automatiquement."
+      description={
+        isLocalHost
+          ? 'Scan natif ultra-rapide sur ton PC (sans charger node_modules dans le navigateur).'
+          : 'Sélectionne uniquement tes manifestes (package.json, Cargo.toml, .env) ou lance la commande express PC sans jamais charger node_modules.'
+      }
       footer={
         <div className="flex items-center justify-between gap-2">
           <button
@@ -378,173 +444,10 @@ export function LocalScanModal({
       }
     >
       <div className="space-y-4">
-        {/* Method 1: Zero-brain 1-click PC Path Scan (single project OR entire workspace folder) */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void runServerPathScan(true);
-          }}
-          className="rounded-lg border border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)] p-3.5"
-        >
-          <Input
-            size="sm"
-            label="Dossier projets ou dossier unique sur ton PC"
-            value={folderPathInput}
-            onChange={(e) => setFolderPathInput(e.target.value)}
-            placeholder="Ex. C:\Users\monority\Desktop\Dev\projects"
-            className="font-mono"
-          />
-          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-            <p className="text-[11px] text-[var(--mr-text-tertiary)]">
-              Détecte tout seul un projet unique ou tous les sous-dossiers, sans toucher à{' '}
-              <span className="font-mono">node_modules</span>.
-            </p>
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={scanning || applying}
-                iconLeading={<FolderSearch className="h-3.5 w-3.5" />}
-                onClick={() => void runServerPathScan(false)}
-              >
-                Aperçu
-              </Button>
-              <Button
-                type="submit"
-                size="sm"
-                variant="primary"
-                loading={scanning || applying}
-                iconLeading={<Zap className="h-3.5 w-3.5" />}
-              >
-                Scanner & importer
-              </Button>
-            </div>
-          </div>
-        </form>
-
-        {/* Method 2: Browser Folder / File Picker + Drag & Drop */}
-        <div
-          onDragEnter={(e) => {
-            e.preventDefault();
-            setDragging(true);
-          }}
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(e) => void handleDrop(e)}
-          className={`rounded-lg border border-dashed p-4 text-center transition-colors ${
-            dragging
-              ? 'border-[var(--mr-accent-solid)] bg-[var(--mr-bg-sunken)]'
-              : 'border-[var(--mr-border-control)] bg-[var(--mr-bg-sunken)]'
-          }`}
-        >
-          <input
-            id={folderInputId}
-            ref={bindFolderInputRef}
-            type="file"
-            multiple
-            className="sr-only"
-            onClick={(e) => {
-              e.currentTarget.value = '';
-            }}
-            onChange={(e) => {
-              handleFileInput(e.target.files);
-            }}
-          />
-          <input
-            id={filesInputId}
-            ref={filesInputRef}
-            type="file"
-            multiple
-            className="sr-only"
-            onClick={(e) => {
-              e.currentTarget.value = '';
-            }}
-            onChange={(e) => {
-              handleFileInput(e.target.files);
-            }}
-          />
-
-          {scanning ? (
-            <div className="flex flex-col items-center py-2">
-              <Spinner size="md" label="Analyse rapide" />
-              <p className="mt-2 text-xs text-[var(--mr-text-secondary)]">
-                Lecture des manifestes et fichiers .env…
-              </p>
-            </div>
-          ) : (
-            <>
-              <Upload className="mx-auto h-4 w-4 text-[var(--mr-text-secondary)]" />
-              <p className="mt-1.5 text-xs font-medium text-[var(--mr-text-primary)]">
-                Ou glisse / choisis un dossier ou des fichiers depuis le navigateur
-              </p>
-              <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-                {canUseDirPicker ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    iconLeading={<FolderOpen className="h-3.5 w-3.5" />}
-                    onClick={() => void handlePickFolderClick()}
-                  >
-                    Parcourir un dossier
-                  </Button>
-                ) : (
-                  <label
-                    htmlFor={folderInputId}
-                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--mr-border-control)] bg-[var(--mr-bg-surface)] px-3 text-xs font-medium text-[var(--mr-text-primary)] transition-colors hover:bg-[var(--mr-bg-sunken)]"
-                  >
-                    <FolderOpen className="h-3.5 w-3.5" />
-                    <span>Parcourir un dossier</span>
-                  </label>
-                )}
-                <label
-                  htmlFor={filesInputId}
-                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--mr-border-control)] bg-[var(--mr-bg-surface)] px-3 text-xs font-medium text-[var(--mr-text-primary)] transition-colors hover:bg-[var(--mr-bg-sunken)]"
-                >
-                  <FileCode2 className="h-3.5 w-3.5" />
-                  <span>Choisir des fichiers</span>
-                </label>
-              </div>
-            </>
-          )}
-        </div>
-
-        {/* Optional import toggles (hidden by default for zero-friction UX) */}
-        {showOptions && (
-          <div className="flex flex-wrap gap-4 rounded-lg border border-[var(--mr-border-default)] bg-[var(--mr-bg-surface)] px-3.5 py-2.5">
-            <Checkbox
-              size="sm"
-              checked={importDeps}
-              onChange={(e) => setImportDeps(e.target.checked)}
-              label="Importer les dépendances"
-            />
-            <Checkbox
-              size="sm"
-              checked={importEnv}
-              onChange={(e) => setImportEnv(e.target.checked)}
-              label="Fusionner les .env"
-            />
-            <Checkbox
-              size="sm"
-              checked={runAuditAfter}
-              onChange={(e) => setRunAuditAfter(e.target.checked)}
-              label="Audit npm + CVE en arrière-plan"
-            />
-          </div>
-        )}
-
         {error && <Callout size="sm" tone="danger" description={error} />}
 
-        {/* Detected projects preview (single or multi-project workspace) */}
-        {previewItems.length > 0 && (
-          <div
-            ref={resultRef}
-            className="space-y-3 rounded-lg border border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)] p-3.5"
-          >
+        {previewItems.length > 0 ? (
+          <div className="space-y-3 rounded-lg border border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)] p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <p className="text-sm font-semibold text-[var(--mr-text-primary)]">
@@ -554,12 +457,21 @@ export function LocalScanModal({
                 </p>
                 <p className="font-mono text-xs tabular-nums text-[var(--mr-text-secondary)]">
                   {totalDepsFound} dép. · {totalEnvFound} var. .env
-                  {scanDurationMs ? ` · scanné en ${scanDurationMs} ms` : ''}
+                  {scanDurationMs ? ` · ${scanDurationMs} ms` : ''}
                 </p>
               </div>
-              <span className="font-mono text-xs font-medium text-emerald-600 dark:text-emerald-400">
-                Prêt
-              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                iconLeading={<RotateCcw className="h-3.5 w-3.5" />}
+                onClick={() => {
+                  setPreviewItems([]);
+                  setError(null);
+                }}
+              >
+                Autre scan
+              </Button>
             </div>
 
             <div className="max-h-64 divide-y divide-[var(--mr-border-default)] overflow-y-auto rounded-md border border-[var(--mr-border-default)] bg-[var(--mr-bg-surface)]">
@@ -632,6 +544,262 @@ export function LocalScanModal({
                 );
               })}
             </div>
+          </div>
+        ) : (
+          <>
+            {/* Method 1 (Local PC): Native Node.js filesystem scan — 10 ms, zero browser memory */}
+            {isLocalHost && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void runServerPathScan(true);
+                }}
+                className="rounded-lg border border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)] p-3.5"
+              >
+                <Input
+                  size="sm"
+                  label="Dossier projets ou dossier unique sur ton PC"
+                  value={folderPathInput}
+                  onChange={(e) => setFolderPathInput(e.target.value)}
+                  placeholder="Ex. C:\Users\monority\Desktop\Dev\projects"
+                  className="font-mono"
+                />
+
+                {suggestedDirs.length > 0 && (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-[var(--mr-text-tertiary)]">Détectés :</span>
+                    {suggestedDirs.map((dir) => (
+                      <button
+                        key={dir}
+                        type="button"
+                        onClick={() => {
+                          setFolderPathInput(dir);
+                          void runServerPathScan(true, dir);
+                        }}
+                        className="rounded border border-[var(--mr-border-control)] bg-[var(--mr-bg-surface)] px-2 py-0.5 font-mono text-[11px] text-[var(--mr-text-secondary)] transition-colors hover:border-[var(--mr-accent-solid)] hover:text-[var(--mr-text-primary)]"
+                      >
+                        {dir}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] text-[var(--mr-text-tertiary)]">
+                    {isDesktopRust
+                      ? 'Scan natif Rust : quelques millisecondes, 0 crash, ignore node_modules.'
+                      : 'Scan côté serveur local : ~10 ms, 0 crash, ignore node_modules.'}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isDesktopRust && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={scanning || applying}
+                        iconLeading={<FolderOpen className="h-3.5 w-3.5" />}
+                        onClick={async () => {
+                          setError(null);
+                          const picked = await pickLocalFolderNative();
+                          if (picked.error) {
+                            setError(picked.error);
+                            return;
+                          }
+                          if (picked.data) {
+                            setFolderPathInput(picked.data);
+                            await runServerPathScan(true, picked.data);
+                          }
+                        }}
+                      >
+                        Parcourir (Windows)
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={scanning || applying}
+                      iconLeading={<FolderSearch className="h-3.5 w-3.5" />}
+                      onClick={() => void runServerPathScan(false)}
+                    >
+                      Aperçu
+                    </Button>
+                    <Button
+                      type="submit"
+                      size="sm"
+                      variant="primary"
+                      loading={scanning || applying}
+                      iconLeading={<Zap className="h-3.5 w-3.5" />}
+                    >
+                      Scanner & importer
+                    </Button>
+                  </div>
+                </div>
+              </form>
+            )}
+
+            {/* Method 2: Crash-proof file selection & bounded drag-and-drop (NO webkitdirectory bomb!) */}
+            <div
+              onDragEnter={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(e) => void handleDrop(e)}
+              className={`rounded-lg border border-dashed p-5 text-center transition-colors ${
+                dragging
+                  ? 'border-[var(--mr-accent-solid)] bg-[var(--mr-bg-sunken)]'
+                  : 'border-[var(--mr-border-control)] bg-[var(--mr-bg-sunken)]'
+              }`}
+            >
+              {scanning ? (
+                <div className="flex flex-col items-center py-2">
+                  <Spinner size="md" label="Analyse rapide" />
+                  <p className="mt-2 text-xs text-[var(--mr-text-secondary)]">
+                    Lecture des manifestes…
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <Upload className="mx-auto h-5 w-5 text-[var(--mr-text-secondary)]" />
+                  <p className="mt-2 text-sm font-medium text-[var(--mr-text-primary)]">
+                    Sélectionne ou glisse tes fichiers manifestes
+                  </p>
+                  <p className="mt-1 text-xs text-[var(--mr-text-secondary)]">
+                    <span className="font-mono">package.json</span>,{' '}
+                    <span className="font-mono">Cargo.toml</span> et{' '}
+                    <span className="font-mono">.env*</span> — léger et instantané (jamais de{' '}
+                    <span className="font-mono">node_modules</span> chargé).
+                  </p>
+
+                  <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
+                    <Button
+                      as="span"
+                      size="sm"
+                      variant="primary"
+                      iconLeading={<FileCode2 className="h-3.5 w-3.5" />}
+                      className="relative overflow-hidden"
+                    >
+                      Choisir des fichiers (.json, .toml, .env)
+                      <input
+                        type="file"
+                        multiple
+                        aria-label="Choisir des fichiers"
+                        className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
+                        onClick={(e) => {
+                          e.currentTarget.value = '';
+                        }}
+                        onChange={(e) => handleFileInput(e.target.files)}
+                      />
+                    </Button>
+
+                    {/* Only expose directory picker when File System Access API is natively available (skips node_modules before reading) */}
+                    {canUseDirPicker && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        iconLeading={<FolderOpen className="h-3.5 w-3.5" />}
+                        onClick={() => void handlePickFolderApi()}
+                      >
+                        Choisir un dossier
+                      </Button>
+                    )}
+
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      iconLeading={<Terminal className="h-3.5 w-3.5" />}
+                      onClick={() => setShowCliHelper((v) => !v)}
+                    >
+                      Scan multi-projets / Coller
+                    </Button>
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Method 3: Zero-crash multi-project PC command + instant paste box */}
+            {(showCliHelper || !isLocalHost) && (
+              <div className="space-y-3 rounded-lg border border-[var(--mr-border-default)] bg-[var(--mr-bg-surface)] p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--mr-text-primary)]">
+                    <ClipboardPaste className="h-3.5 w-3.5 text-[var(--mr-text-secondary)]" />
+                    <span>Scanner tous tes projets PC sans crash (1 commande → Ctrl+V)</span>
+                  </div>
+                  <CopyButton
+                    value={WINDOWS_QUICK_SCAN_CMD}
+                    size="sm"
+                    label="Copier commande"
+                    copiedLabel="Copié !"
+                  />
+                </div>
+                <p className="text-[11px] text-[var(--mr-text-tertiary)]">
+                  Lance la commande dans ton dossier{' '}
+                  <span className="font-mono">Desktop\Dev\projects</span> (elle copie le résultat dans le presse-papiers sans toucher à{' '}
+                  <span className="font-mono">node_modules</span>), puis fais{' '}
+                  <span className="font-mono">Ctrl+V</span> ci-dessous. Tu peux aussi coller un{' '}
+                  <span className="font-mono">package.json</span> ou{' '}
+                  <span className="font-mono">.env</span> directement.
+                </p>
+                <Textarea
+                  size="sm"
+                  rows={3}
+                  aria-label="Coller un snapshot Monority, package.json, Cargo.toml ou .env"
+                  value={pastedText}
+                  onChange={(e) => setPastedText(e.target.value)}
+                  onPaste={(e) => {
+                    const clip = e.clipboardData.getData('text');
+                    if (clip.trim()) {
+                      window.setTimeout(() => parseTextContent(clip), 0);
+                    }
+                  }}
+                  placeholder="Colle ici (Ctrl+V) le résultat de la commande, un package.json, un Cargo.toml ou un .env…"
+                  className="font-mono text-xs"
+                />
+                {pastedText.trim().length > 0 && (
+                  <div className="flex justify-end">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="primary"
+                      iconLeading={<Zap className="h-3.5 w-3.5" />}
+                      onClick={() => parseTextContent(pastedText)}
+                    >
+                      Analyser ce texte
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )}
+
+        {showOptions && (
+          <div className="flex flex-wrap gap-4 rounded-lg border border-[var(--mr-border-default)] bg-[var(--mr-bg-surface)] px-3.5 py-2.5">
+            <Checkbox
+              size="sm"
+              checked={importDeps}
+              onChange={(e) => setImportDeps(e.target.checked)}
+              label="Importer les dépendances"
+            />
+            <Checkbox
+              size="sm"
+              checked={importEnv}
+              onChange={(e) => setImportEnv(e.target.checked)}
+              label="Fusionner les .env"
+            />
+            <Checkbox
+              size="sm"
+              checked={runAuditAfter}
+              onChange={(e) => setRunAuditAfter(e.target.checked)}
+              label="Audit npm + CVE en arrière-plan"
+            />
           </div>
         )}
       </div>

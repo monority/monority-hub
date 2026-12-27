@@ -104,6 +104,44 @@ function expandHomeDir(rawInput: string): string {
   return trimmed;
 }
 
+export async function detectLocalWorkspaceSuggestions(): Promise<{
+  platform: string;
+  homeDir: string;
+  suggestedDirs: string[];
+}> {
+  const homeDir = os.homedir();
+  const candidates = [
+    path.join(homeDir, 'Desktop', 'Dev', 'projects'),
+    path.join(homeDir, 'Desktop', 'Dev'),
+    path.join(homeDir, 'Desktop', 'projects'),
+    path.join(homeDir, 'Projects'),
+    path.join(homeDir, 'projects'),
+    path.join(homeDir, 'Dev', 'projects'),
+    path.join(homeDir, 'Dev'),
+    path.join(homeDir, 'dev'),
+    path.join(homeDir, 'Documents', 'Projects'),
+    path.join(homeDir, 'code'),
+  ];
+
+  const checks = await Promise.all(
+    candidates.map(async (dir) => {
+      try {
+        const st = await fs.stat(dir);
+        return st.isDirectory() ? dir : null;
+      } catch {
+        return null;
+      }
+    })
+  );
+
+  const unique = Array.from(new Set(checks.filter((d): d is string => d !== null)));
+  return {
+    platform: process.platform,
+    homeDir,
+    suggestedDirs: unique.slice(0, 5),
+  };
+}
+
 async function readManifestFileSafe(
   fullPath: string,
   relPath: string
