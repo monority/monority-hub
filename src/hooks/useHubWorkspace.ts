@@ -23,6 +23,7 @@ import {
   computeProjectHealth,
   detectPortConflicts,
 } from '../lib/audit';
+import { createUniqueId } from '../lib/id';
 import type {
   DomainScanReport,
   EnvScope,
@@ -328,7 +329,7 @@ export function useHubWorkspace() {
 
   // Services CRUD
   const handleAddService = (svc: Omit<ServiceEntry, 'id'>) => {
-    const id = `svc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const id = createUniqueId('svc');
     setServices((prev) => [{ ...svc, id }, ...prev]);
   };
   const handleUpdateService = (id: string, patch: Partial<ServiceEntry>) => {
@@ -370,7 +371,7 @@ export function useHubWorkspace() {
       }
       return [
         {
-          id: `env-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+          id: createUniqueId('env'),
           projectId: payload.projectId,
           key: cleanKey,
           scope: payload.scope,
@@ -393,7 +394,7 @@ export function useHubWorkspace() {
 
   // Mods & Modpacks CRUD
   const handleAddMod = (mod: Omit<ModItem, 'id'>) => {
-    const id = `mod-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const id = createUniqueId('mod');
     setMods((prev) => [{ ...mod, id }, ...prev]);
     setFeedback({ tone: 'success', message: `Mod "${mod.name}" ajouté.` });
   };
@@ -404,7 +405,7 @@ export function useHubWorkspace() {
     setMods((prev) => prev.filter((m) => m.id !== id));
   };
   const handleAddModpack = (pack: Omit<Modpack, 'id'>) => {
-    const id = `pack-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const id = createUniqueId('pack');
     setModpacks((prev) => [{ ...pack, id }, ...prev]);
   };
   const handleDeleteModpack = (id: string) => {
@@ -414,7 +415,7 @@ export function useHubWorkspace() {
 
   // Runbooks CRUD
   const handleAddRunbook = (rb: Omit<RunbookCommand, 'id'>) => {
-    const id = `rb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const id = createUniqueId('rb');
     setRunbooks((prev) => [{ ...rb, id }, ...prev]);
   };
   const handleUpdateRunbook = (id: string, patch: Partial<RunbookCommand>) => {
@@ -426,7 +427,7 @@ export function useHubWorkspace() {
 
   // Watchlist CRUD
   const handleAddWatch = (item: Omit<WatchItem, 'id'>) => {
-    const id = `watch-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const id = createUniqueId('watch');
     setWatchlist((prev) => [{ ...item, id }, ...prev]);
   };
   const handleToggleWatch = (id: string) => {

@@ -263,7 +263,41 @@ pub fn detect_workspace_suggestions() -> LocalEnvInfo {
     }
 }
 
-pub fn scan_local_directory(raw_folder_path: &str) -> Result<ServerLocalScanPayload, String> {
+fn is_path_inside(candidate: &Path, base: &Path) -> bool {
+    let raw_c = candidate.to_string_lossy();
+    let norm_c = raw_c
+        .strip_prefix("\\\\?\\")
+        .unwrap_or(&raw_c)
+        .to_ascii_lowercase();
+    let raw_b = base.to_string_lossy();
+    let norm_b = raw_b
+        .strip_prefix("\\\\?\\")
+        .unwrap_or(&raw_b)
+        .to_ascii_lowercase();
+    let trimmed_b = norm_b.trim_end_matches(&['\\', '/'][..]);
+    norm_c == trimmed_b
+        || norm_c.starts_with(&format!("{trimmed_b}\\"))
+        || norm_c.starts_with(&format!("{trimmed_b}/"))
+}
+
+fn is_forbidden_system_dir(resolved_display: &str) -> bool {
+    let norm = resolved_display.replace('\\', "/").to_ascii_lowercase();
+    let trimmed = norm.trim_end_matches('/');
+    trimmed.is_empty()
+        || trimmed == "/etc"
+        || trimmed.starts_with("/etc/")
+        || trimmed == "/proc"
+        || trimmed.starts_with("/proc/")
+        || trimmed == "/sys"
+        || trimmed.starts_with("/sys/")
+        || trimmed == "c:/windows"
+        || trimmed.starts_with("c:/windows/")
+}
+
+pub fn scan_local_directory(
+    raw_folder_path: &str,
+    blocked_vault_dir: Option<&Path>,
+) -> Result<ServerLocalScanPayload, String> {
     let started = Instant::now();
     let trimmed = raw_folder_path.trim();
     if trimmed.is_empty() {
@@ -277,6 +311,16 @@ pub fn scan_local_directory(raw_folder_path: &str) -> Result<ServerLocalScanPayl
         .strip_prefix("\\\\?\\")
         .unwrap_or(&resolved_raw)
         .to_string();
+
+    if is_forbidden_system_dir(&resolved_display) {
+        return Err("Les dossiers système ne peuvent pas être scannés.".to_string());
+    }
+    if let Some(vault_dir) = blocked_vault_dir {
+        let canonical_vault = fs::canonicalize(vault_dir).unwrap_or_else(|_| vault_dir.to_path_buf());
+        if is_path_inside(&resolved, &canonical_vault) {
+            return Err("Le dossier interne du coffre Monority Hub ne peut pas être scanné.".to_string());
+        }
+    }
 
     if !resolved.exists() {
         return Err(format!("Dossier introuvable sur cette machine : {resolved_display}"));
@@ -363,4 +407,80 @@ pub fn scan_local_directory(raw_folder_path: &str) -> Result<ServerLocalScanPayl
         skipped_count: total_skipped,
         projects: detected_projects,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocks_forbidden_system_directories() {
+        assert!(is_forbidden_system_dir("/etc"));
+        assert!(is_forbidden_system_dir("/etc/ssh"));
+        assert!(is_forbidden_system_dir("/proc/self"));
+        assert!(is_forbidden_system_dir("C:\\Windows\\System32"));
+        assert!(!is_forbidden_system_dir("C:\\Users\\ronan\\Desktop\\Dev\\projects"));
+        assert!(!is_forbidden_system_dir("/home/ronan/projects"));
+    }
+
+    #[test]
+    fn path_confinement_prevents_sibling_prefix_bypass() {
+        assert!(is_path_inside(Path::new("/home/ronan/vault"), Path::new("/home/ronan/vault")));
+        assert!(is_path_inside(
+            Path::new("/home/ronan/vault/sub"),
+            Path::new("/home/ronan/vault")
+        ));
+        assert!(!is_path_inside(
+            Path::new("/home/ronan/vault-backup"),
+            Path::new("/home/ronan/vault")
+        ));
+    }
+
+    #[test]
+    fn allows_only_known_manifests_and_env_files() {
+        assert!(is_allowed_manifest_or_env("package.json"));
+        assert!(is_allowed_manifest_or_env("Cargo.toml"));
+        assert!(is_allowed_manifest_or_env(".env.local"));
+        assert!(is_allowed_manifest_or_env(".env.production"));
+        assert!(!is_allowed_manifest_or_env("id_rsa"));
+        assert!(!is_allowed_manifest_or_env("secrets.txt"));
+    }
+
+    #[test]
+    fn blocks_vault_directory_and_scans_valid_project_dir() {
+        let base = std::env::temp_dir().join(format!(
+            "monority-rust-scan-test-{}",
+            std::process::id()
+        ));
+        let vault_dir = base.join("vault-data");
+        let project_dir = base.join("sample-app");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&vault_dir).unwrap();
+        fs::create_dir_all(project_dir.join("node_modules")).unwrap();
+        fs::write(
+            project_dir.join("package.json"),
+            r#"{"name":"sample-app","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        fs::write(project_dir.join(".env.local"), "PORT=3000\n").unwrap();
+        fs::write(project_dir.join("node_modules").join("package.json"), "{}").unwrap();
+
+        let blocked = scan_local_directory(
+            vault_dir.to_string_lossy().as_ref(),
+            Some(&vault_dir),
+        );
+        assert!(blocked.is_err());
+
+        let ok = scan_local_directory(
+            project_dir.to_string_lossy().as_ref(),
+            Some(&vault_dir),
+        )
+        .expect("scan ok");
+        assert_eq!(ok.mode, "single");
+        assert_eq!(ok.files.len(), 2);
+        assert!(ok.files.iter().any(|f| f.path.ends_with("package.json")));
+        assert!(ok.files.iter().any(|f| f.path.ends_with(".env.local")));
+
+        let _ = fs::remove_dir_all(&base);
+    }
 }

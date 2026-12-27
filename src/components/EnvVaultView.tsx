@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  ArrowLeftRight,
   Download,
   Eye,
   EyeOff,
@@ -25,6 +26,7 @@ import {
   mergeParsedEnvVars,
   parseEnvFileContent,
 } from '../lib/audit';
+import { createUniqueId } from '../lib/id';
 import type { EnvScope, EnvVarEntry, RepoEntry } from '../types';
 
 interface EnvVaultViewProps {
@@ -33,6 +35,7 @@ interface EnvVaultViewProps {
   onSetEnvVars: (next: EnvVarEntry[]) => void;
   onPullEnvFromGitHub: (projectId: string) => void;
   onOpenLocalScanner: (projectId?: string) => void;
+  onOpenVaultMigration: () => void;
 }
 
 const SCOPES: EnvScope[] = ['local', 'dev', 'staging', 'prod'];
@@ -45,6 +48,7 @@ export function EnvVaultView({
   onSetEnvVars,
   onPullEnvFromGitHub,
   onOpenLocalScanner,
+  onOpenVaultMigration,
 }: EnvVaultViewProps) {
   const [viewMode, setViewMode] = useState<'list' | 'diff'>('list');
   const [projectFilter, setProjectFilter] = useState<string>('all');
@@ -182,7 +186,7 @@ export function EnvVaultView({
 
   const handleQuickAddScope = (projectId: string, key: string, scope: EnvScope, isSecret: boolean) => {
     const newEntry: EnvVarEntry = {
-      id: `env-${projectId}-${scope}-${key}-${Date.now().toString(36)}`,
+      id: createUniqueId(`env-${projectId}-${scope}-${key}`),
       projectId,
       key,
       value: '',
@@ -201,7 +205,7 @@ export function EnvVaultView({
     const targetProject = newProjectId || projects[0]?.id || '';
     if (!cleanKey || !targetProject) return;
     const entry: EnvVarEntry = {
-      id: `env-${targetProject}-${newScope}-${cleanKey}-${Date.now().toString(36)}`,
+      id: createUniqueId(`env-${targetProject}-${newScope}-${cleanKey}`),
       projectId: targetProject,
       key: cleanKey,
       value: newValue,
@@ -290,6 +294,15 @@ export function EnvVaultView({
             onClick={() => setPanelMode((m) => (m === 'import' ? 'none' : 'import'))}
           >
             Importer .env
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            iconLeading={<ArrowLeftRight className="h-3.5 w-3.5" />}
+            onClick={onOpenVaultMigration}
+          >
+            Migrer Web ↔ Desktop
           </Button>
 
           <Button

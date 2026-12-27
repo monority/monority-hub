@@ -1,10 +1,11 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download, Lock, Unlock, Upload } from 'lucide-react';
 import { Button } from '@monority/ui/button';
 import { Callout } from '@monority/ui/callout';
 import { Modal } from '@monority/ui/modal';
 import { PasswordInput } from '@monority/ui/password-input';
 import { Tabs } from '@monority/ui/tabs';
+import { isTauriRuntime } from '../lib/apiClient';
 import {
   decryptVaultData,
   encryptVaultData,
@@ -15,6 +16,8 @@ import {
 interface VaultBackupModalProps {
   open: boolean;
   onClose: () => void;
+  initialTab?: 'export' | 'import';
+  migrationContext?: boolean;
   getFullSnapshot: () => Record<string, unknown>;
   onExportSanitizedJson: () => void;
   onRestoreSnapshot: (data: Record<string, unknown>, sourceLabel: string) => void;
@@ -23,11 +26,14 @@ interface VaultBackupModalProps {
 export function VaultBackupModal({
   open,
   onClose,
+  initialTab = 'export',
+  migrationContext = false,
   getFullSnapshot,
   onExportSanitizedJson,
   onRestoreSnapshot,
 }: VaultBackupModalProps) {
-  const [tab, setTab] = useState<'export' | 'import'>('export');
+  const isDesktop = isTauriRuntime();
+  const [tab, setTab] = useState<'export' | 'import'>(initialTab);
   const [exportPass, setExportPass] = useState('');
   const [exportConfirm, setExportConfirm] = useState('');
   const [exportBusy, setExportBusy] = useState(false);
@@ -40,6 +46,20 @@ export function VaultBackupModal({
   const [statusError, setStatusError] = useState<string | null>(null);
   const [statusOk, setStatusOk] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setTab(initialTab);
+      setStatusError(null);
+      setStatusOk(null);
+    } else {
+      setExportPass('');
+      setExportConfirm('');
+      setImportPass('');
+      setPendingEnvelope(null);
+      setPendingFileName('');
+    }
+  }, [open, initialTab]);
 
   const handleEncryptedExport = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -137,10 +157,22 @@ export function VaultBackupModal({
         if (!next) onClose();
       }}
       onClose={onClose}
-      title="Coffre & Sauvegarde locale"
+      title={migrationContext ? 'Migration chiffrée Web ↔ Desktop' : 'Coffre & Sauvegarde locale'}
       description="Chiffrement natif PBKDF2-SHA256 + AES-256-GCM dans ton navigateur."
     >
       <div className="space-y-4">
+        {migrationContext && (
+          <Callout
+            size="sm"
+            tone="neutral"
+            description={
+              isDesktop
+                ? 'Mode Desktop Rust (Argon2id) détecté : importe l’archive .monority-vault.json exportée depuis la version Web pour récupérer tes projets et secrets .env.'
+                : 'Mode Web Express (scrypt) détecté : télécharge une archive chiffrée .monority-vault.json ci-dessous, puis importe-la depuis le bouton « Migrer Web ↔ Desktop » de l’app Desktop Rust.'
+            }
+          />
+        )}
+
         <Tabs
           size="sm"
           value={tab}

@@ -548,7 +548,7 @@ export function DependenciesView({
                                       <a
                                         href={href}
                                         target="_blank"
-                                        rel="noreferrer"
+                                        rel="noopener noreferrer"
                                         className="inline-flex items-center gap-0.5 font-mono text-[var(--mr-text-primary)] underline-offset-2 hover:underline"
                                       >
                                         <span>{v.id}</span>

@@ -118,12 +118,20 @@ export function extractBearerToken(req: Request): string | undefined {
   return auth.slice(7).trim();
 }
 
+export function clearActiveVaultKey(): void {
+  if (activeVaultKey) {
+    activeVaultKey.fill(0);
+    activeVaultKey = null;
+  }
+}
+
 export function revokeSessionToken(token?: string): void {
   pruneInMemorySecurityMaps();
   const payload = verifySessionToken(token);
   if (payload) {
     revokedTokens.set(payload.jti, payload.exp);
   }
+  clearActiveVaultKey();
 }
 
 export function requireAuth(req: Request, res: Response, next: NextFunction): void {

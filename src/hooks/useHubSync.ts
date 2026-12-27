@@ -15,6 +15,7 @@ import {
   pullGitHubUpdates,
 } from '../lib/github';
 import { scanLocalFolderServer } from '../lib/apiClient';
+import { createUniqueId } from '../lib/id';
 import {
   matchProjectForScan,
   scanRawLocalFiles,
@@ -384,7 +385,7 @@ export function useHubSync({
       let projectId = item.targetProjectId;
       if (projectId === '__new__') {
         const cleanName = item.newProjectName.trim() || result.detectedName || result.rootFolderName;
-        const id = `${slugify(cleanName)}-${(Date.now() + i).toString(36)}`;
+        const id = createUniqueId(slugify(cleanName));
         createdEntries.push({
           id,
           slug: slugify(cleanName),
@@ -665,7 +666,7 @@ export function useHubSync({
 
     if (res.data) {
       const d = res.data;
-      const id = `${slugify(d.name)}-${Date.now().toString(36)}`;
+      const id = createUniqueId(slugify(d.name));
       const entry: RepoEntry = {
         id,
         slug: slugify(d.name),
@@ -692,7 +693,7 @@ export function useHubSync({
     }
 
     const repoName = slug.split('/')[1] || slug;
-    const id = `${slugify(repoName)}-${Date.now().toString(36)}`;
+    const id = createUniqueId(slugify(repoName));
     const entry: RepoEntry = {
       id,
       slug: slugify(repoName),
@@ -725,7 +726,7 @@ export function useHubSync({
     homepage: string;
     localPath: string;
   }) => {
-    const id = `${slugify(payload.name)}-${Date.now().toString(36)}`;
+    const id = createUniqueId(slugify(payload.name));
     const entry: RepoEntry = {
       id,
       slug: slugify(payload.name),
@@ -779,7 +780,7 @@ export function useHubSync({
     }
 
     const created: RepoEntry[] = newOnes.map((r) => ({
-      id: `${slugify(r.name)}-${Date.now().toString(36)}`,
+      id: createUniqueId(slugify(r.name)),
       slug: slugify(r.name),
       name: r.name,
       category: 'app',

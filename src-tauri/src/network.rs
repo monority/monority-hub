@@ -160,10 +160,33 @@ fn is_private_or_loopback_v6(ip: Ipv6Addr) -> bool {
     if let Some(v4) = ip.to_ipv4_mapped() {
         return is_private_or_loopback_v4(v4);
     }
-    let seg0 = ip.segments()[0];
+    let segs = ip.segments();
+    let seg0 = segs[0];
+    // NAT64 well-known prefix (64:ff9b::/96) embeds an IPv4 in segs[6..=7]
+    if segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2] == 0 && segs[3] == 0 && segs[4] == 0 && segs[5] == 0 {
+        let embedded = Ipv4Addr::new(
+            (segs[6] >> 8) as u8,
+            (segs[6] & 0xff) as u8,
+            (segs[7] >> 8) as u8,
+            (segs[7] & 0xff) as u8,
+        );
+        return is_private_or_loopback_v4(embedded);
+    }
+    // IPv4-translated (::ffff:0:0:0/96)
+    if segs[0] == 0 && segs[1] == 0 && segs[2] == 0 && segs[3] == 0 && segs[4] == 0xffff && segs[5] == 0 {
+        let embedded = Ipv4Addr::new(
+            (segs[6] >> 8) as u8,
+            (segs[6] & 0xff) as u8,
+            (segs[7] >> 8) as u8,
+            (segs[7] & 0xff) as u8,
+        );
+        return is_private_or_loopback_v4(embedded);
+    }
     ip.is_loopback()
         || ip.is_unspecified()
         || ip.is_multicast()
+        || (segs[0] == 0x0100 && segs[1] == 0 && segs[2] == 0 && segs[3] == 0) // 100::/64 discard
+        || (segs[0] == 0x2001 && segs[1] == 0x0db8) // 2001:db8::/32 documentation
         || (seg0 & 0xfe00) == 0xfc00 // fc00::/7 ULA
         || (seg0 & 0xffc0) == 0xfe80 // fe80::/10 link-local
 }
@@ -175,10 +198,13 @@ fn is_blocked_ip(ip: IpAddr) -> bool {
     }
 }
 
-async fn validate_public_url(raw_url: &str) -> Result<(Url, SocketAddr), String> {
+async fn validate_public_url(raw_url: &str) -> Result<(Url, Vec<SocketAddr>), String> {
     let parsed = Url::parse(raw_url.trim()).map_err(|_| "URL invalide.".to_string())?;
     if parsed.scheme() != "http" && parsed.scheme() != "https" {
         return Err("Seuls les protocoles http:// et https:// sont autorisés.".to_string());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("Les identifiants intégrés dans l'URL ne sont pas autorisés.".to_string());
     }
     let host = parsed
         .host_str()
@@ -195,7 +221,7 @@ async fn validate_public_url(raw_url: &str) -> Result<(Url, SocketAddr), String>
         if is_blocked_ip(ip) {
             return Err("Les adresses IP privées ou locales sont bloquées.".to_string());
         }
-        return Ok((parsed, SocketAddr::new(ip, port)));
+        return Ok((parsed, vec![SocketAddr::new(ip, port)]));
     }
 
     let addrs = timeout(Duration::from_secs(4), lookup_host((host.as_str(), port)))
@@ -203,27 +229,38 @@ async fn validate_public_url(raw_url: &str) -> Result<(Url, SocketAddr), String>
         .map_err(|_| "Délai DNS dépassé.".to_string())?
         .map_err(|_| format!("Impossible de résoudre l'hôte {host}."))?;
 
-    let mut first_valid: Option<SocketAddr> = None;
+    let mut validated_addrs: Vec<SocketAddr> = Vec::new();
     for addr in addrs {
         if is_blocked_ip(addr.ip()) {
             return Err("L'hôte résout vers une adresse privée ou locale (bloqué).".to_string());
         }
-        if first_valid.is_none() {
-            first_valid = Some(addr);
-        }
+        validated_addrs.push(addr);
     }
-    let Some(resolved_addr) = first_valid else {
+    if validated_addrs.is_empty() {
         return Err(format!("Aucune adresse IP trouvée pour {host}."));
-    };
+    }
 
-    Ok((parsed, resolved_addr))
+    Ok((parsed, validated_addrs))
 }
 
-fn build_no_redirect_client(timeout_ms: u64) -> Result<Client, String> {
-    Client::builder()
+fn build_pinned_no_redirect_client(
+    url: &Url,
+    pinned_addrs: &[SocketAddr],
+    timeout_ms: u64,
+) -> Result<Client, String> {
+    let mut builder = Client::builder()
         .redirect(Policy::none())
         .timeout(Duration::from_millis(timeout_ms))
-        .user_agent("MonorityHub/1.0 (+https://monority.dev)")
+        .user_agent("MonorityHub/1.0 (+https://monority.dev)");
+
+    if let Some(host) = url.host_str() {
+        let bare = host.trim_matches(|c| c == '[' || c == ']');
+        if bare.parse::<IpAddr>().is_err() && !pinned_addrs.is_empty() {
+            builder = builder.resolve_to_addrs(host, pinned_addrs);
+        }
+    }
+
+    builder
         .build()
         .map_err(|e| format!("Erreur client HTTP : {e}"))
 }
@@ -245,16 +282,17 @@ async fn safe_fetch_with_redirects(
     body: Option<String>,
     timeout_ms: u64,
 ) -> Result<SafeFetchResponse, String> {
-    let client = build_no_redirect_client(timeout_ms)?;
     let started = Instant::now();
-    let (mut current_url, _) = validate_public_url(raw_url).await?;
+    let (mut current_url, mut current_addrs) = validate_public_url(raw_url).await?;
     let mut current_method = method;
     let mut current_body = body;
+    let mut active_headers = custom_headers.clone();
     let mut redirects: Vec<RedirectHop> = Vec::new();
 
     for hop in 0..=MAX_REDIRECTS {
+        let client = build_pinned_no_redirect_client(&current_url, &current_addrs, timeout_ms)?;
         let mut hmap = HeaderMap::new();
-        for (k, v) in custom_headers {
+        for (k, v) in &active_headers {
             if k.eq_ignore_ascii_case("host") {
                 continue;
             }
@@ -289,12 +327,23 @@ async fn safe_fetch_with_redirects(
                 let next_url = current_url
                     .join(loc)
                     .map_err(|_| "Redirection HTTP invalide.".to_string())?;
-                let (validated, _) = validate_public_url(next_url.as_str()).await?;
+                let (validated, next_addrs) = validate_public_url(next_url.as_str()).await?;
+                let same_origin = current_url.scheme() == validated.scheme()
+                    && current_url.host_str() == validated.host_str()
+                    && current_url.port_or_known_default() == validated.port_or_known_default();
+                if !same_origin {
+                    active_headers.retain(|k, _| {
+                        !k.eq_ignore_ascii_case("authorization")
+                            && !k.eq_ignore_ascii_case("cookie")
+                            && !k.eq_ignore_ascii_case("proxy-authorization")
+                    });
+                }
                 redirects.push(RedirectHop {
                     url: validated.to_string(),
                     status,
                 });
                 current_url = validated;
+                current_addrs = next_addrs;
                 if status == 301 || status == 302 || status == 303 {
                     if current_method != Method::HEAD {
                         current_method = Method::GET;
@@ -726,10 +775,12 @@ async fn query_rdap(client: &Client, apex: &str) -> DomainRdapReport {
             .collect::<Vec<_>>()
     });
 
+    let expires_short = expires_at.as_deref().map(|d| d.chars().take(10).collect::<String>());
+
     DomainRdapReport {
         registrar,
         registered_at,
-        expires_at,
+        expires_at: expires_short,
         days_until_expiry,
         status,
         error: None,
@@ -742,7 +793,8 @@ pub async fn run_full_domain_scan(raw_domain: &str) -> Result<DomainScanReport, 
     let target_url = format!("https://{domain}");
 
     // Ensure domain resolves to a public IP before probing and reuse the validated address for TLS
-    let (_, validated_addr) = validate_public_url(&target_url).await?;
+    let (_, validated_addrs) = validate_public_url(&target_url).await?;
+    let validated_addr = validated_addrs[0];
 
     let helper_client = Client::builder()
         .timeout(Duration::from_secs(6))
@@ -779,31 +831,16 @@ pub async fn run_full_domain_scan(raw_domain: &str) -> Result<DomainScanReport, 
                 x_frame_options: res.headers.contains_key("x-frame-options"),
                 referrer_policy: res.headers.contains_key("referrer-policy"),
             };
-            let mut score = 0u32;
-            if tls.valid {
-                score += 30;
-            }
-            if sec.hsts {
-                score += 20;
-            }
-            if sec.csp {
-                score += 15;
-            }
-            if sec.x_content_type_options {
-                score += 10;
-            }
-            if sec.x_frame_options {
-                score += 10;
-            }
-            if sec.referrer_policy {
-                score += 5;
-            }
-            if has_spf {
-                score += 5;
-            }
-            if has_dmarc {
-                score += 5;
-            }
+            let score = [
+                sec.hsts,
+                sec.csp,
+                sec.x_content_type_options,
+                sec.x_frame_options,
+                sec.referrer_policy,
+            ]
+            .into_iter()
+            .filter(|&present| present)
+            .count() as u32;
 
             DomainHttpReport {
                 ok: res.status >= 200 && res.status < 400,
@@ -831,7 +868,7 @@ pub async fn run_full_domain_scan(raw_domain: &str) -> Result<DomainScanReport, 
                 x_frame_options: false,
                 referrer_policy: false,
             },
-            security_score: if tls.valid { 30 } else { 0 },
+            security_score: 0,
             error: Some(err),
         },
     };
@@ -854,4 +891,79 @@ pub async fn run_full_domain_scan(raw_domain: &str) -> Result<DomainScanReport, 
         http,
         rdap,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocks_private_and_reserved_ipv4_and_allows_public() {
+        let blocked = [
+            "0.0.0.0",
+            "10.0.0.1",
+            "100.64.0.1",
+            "127.0.0.1",
+            "169.254.169.254",
+            "172.16.0.1",
+            "192.168.1.1",
+            "198.18.0.1",
+            "224.0.0.1",
+        ];
+        for raw in blocked {
+            let ip: IpAddr = raw.parse().expect("valid ipv4");
+            assert!(is_blocked_ip(ip), "expected {raw} to be blocked");
+        }
+
+        let allowed = ["1.1.1.1", "8.8.8.8", "93.184.216.34", "172.32.0.1"];
+        for raw in allowed {
+            let ip: IpAddr = raw.parse().expect("valid ipv4");
+            assert!(!is_blocked_ip(ip), "expected {raw} to be allowed");
+        }
+    }
+
+    #[test]
+    fn blocks_private_mapped_translated_and_nat64_ipv6() {
+        let blocked = [
+            "::",
+            "::1",
+            "0:0:0:0:0:0:0:1",
+            "::ffff:127.0.0.1",
+            "::ffff:7f00:1",
+            "::ffff:0:10.0.0.1",
+            "64:ff9b::127.0.0.1",
+            "64:ff9b::a9fe:a9fe",
+            "100::1",
+            "2001:db8::1",
+            "fc00::1",
+            "fe80::1",
+            "ff02::1",
+        ];
+        for raw in blocked {
+            let ip: IpAddr = raw.parse().expect("valid ipv6");
+            assert!(is_blocked_ip(ip), "expected {raw} to be blocked");
+        }
+
+        let allowed = ["2606:4700:4700::1111", "2001:4860:4860::8888", "::ffff:1.1.1.1"];
+        for raw in allowed {
+            let ip: IpAddr = raw.parse().expect("valid ipv6");
+            assert!(!is_blocked_ip(ip), "expected {raw} to be allowed");
+        }
+    }
+
+    #[test]
+    fn sanitizes_domains_and_extracts_apex() {
+        assert_eq!(sanitize_domain("https://App.Monority.Dev/test").unwrap(), "app.monority.dev");
+        assert_eq!(extract_apex_domain("mory.monority.dev"), "monority.dev");
+        assert!(sanitize_domain("localhost").is_err());
+        assert!(sanitize_domain("bad domain!").is_err());
+    }
+
+    #[test]
+    fn builds_pinned_http_client_for_validated_addresses() {
+        let url = Url::parse("https://example.com/health").unwrap();
+        let pinned = vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)), 443)];
+        let client = build_pinned_no_redirect_client(&url, &pinned, 3000);
+        assert!(client.is_ok());
+    }
 }

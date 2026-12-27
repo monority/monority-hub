@@ -16,7 +16,7 @@ import { JsonViewer } from '@monority/ui/json-viewer';
 import { SegmentedControl } from '@monority/ui/segmented-control';
 import { Select } from '@monority/ui/select';
 import { Textarea } from '@monority/ui/textarea';
-import { runHttpTestServer, type HttpTestResult } from '../lib/apiClient';
+import { isTauriRuntime, runHttpTestServer, type HttpTestResult } from '../lib/apiClient';
 import type { EnvScope, RepoEntry, ServiceEntry } from '../types';
 
 interface OpsToolsViewProps {
@@ -52,11 +52,18 @@ function generateCryptoSecret(format: SecretFormat): string {
   }
 
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*-_';
-  const passBytes = new Uint8Array(24);
-  window.crypto.getRandomValues(passBytes);
-  return Array.from(passBytes)
-    .map((b) => alphabet[b % alphabet.length])
-    .join('');
+  const maxValid = Math.floor(256 / alphabet.length) * alphabet.length;
+  const chars: string[] = [];
+  const pool = new Uint8Array(48);
+  while (chars.length < 24) {
+    window.crypto.getRandomValues(pool);
+    for (let i = 0; i < pool.length && chars.length < 24; i += 1) {
+      if (pool[i] < maxValid) {
+        chars.push(alphabet[pool[i] % alphabet.length]);
+      }
+    }
+  }
+  return chars.join('');
 }
 
 export function OpsToolsView({
@@ -275,7 +282,9 @@ export function OpsToolsView({
               <span>Testeur HTTP / Endpoints (serveur)</span>
             </h2>
             <p className="mt-0.5 text-xs text-[var(--mr-text-secondary)]">
-              Exécute des requêtes publiques depuis le backend Node.js sans limite CORS (hôtes privés bloqués).
+              {isTauriRuntime()
+                ? 'Exécute des requêtes publiques depuis le backend Rust natif sans limite CORS (hôtes privés bloqués).'
+                : 'Exécute des requêtes publiques depuis le backend Node.js sans limite CORS (hôtes privés bloqués).'}
             </p>
           </div>
           {publicServices.length > 0 && (

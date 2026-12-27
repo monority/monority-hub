@@ -6,7 +6,7 @@ import { Card } from '@monority/ui/card';
 import { Checkbox } from '@monority/ui/checkbox';
 import { LogoMark } from '@monority/ui/logo-mark';
 import { PasswordInput } from '@monority/ui/password-input';
-import { loginMasterPassword, setupMasterPassword } from '../lib/apiClient';
+import { isTauriRuntime, loginMasterPassword, setupMasterPassword } from '../lib/apiClient';
 import { ThemePicker } from './ThemePicker';
 
 interface AuthGateProps {
@@ -157,9 +157,11 @@ export function AuthGate({
         </form>
 
         <p className="text-[11px] leading-relaxed text-[var(--mr-text-tertiary)]">
-          {envOverride
-            ? 'Protégé par HUB_MASTER_PASSWORD · variables .env chiffrées AES-256-GCM sur le disque.'
-            : 'Mot de passe haché par scrypt · variables .env chiffrées AES-256-GCM sur le disque.'}
+          {isTauriRuntime()
+            ? 'Backend natif Rust · Mot de passe haché Argon2id · variables .env chiffrées AES-256-GCM sur disque.'
+            : envOverride
+              ? 'Protégé par HUB_MASTER_PASSWORD · variables .env chiffrées AES-256-GCM sur le disque.'
+              : 'Mot de passe haché par scrypt · variables .env chiffrées AES-256-GCM sur le disque.'}
         </p>
       </Card>
     </div>

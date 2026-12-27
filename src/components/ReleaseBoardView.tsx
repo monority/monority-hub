@@ -17,6 +17,7 @@ import {
   createChecklistFromTemplate,
   RELEASE_CHECKLIST_TEMPLATES,
 } from '../data/seedRepos';
+import { createUniqueId } from '../lib/id';
 import type { ReleaseBoardState, ReleaseStage, RepoEntry } from '../types';
 
 interface ReleaseBoardViewProps {
@@ -89,7 +90,7 @@ export function ReleaseBoardView({
       ...b,
       checklist: [
         ...b.checklist,
-        { id: `chk-${Date.now().toString(36)}`, label, done: false },
+        { id: createUniqueId('chk'), label, done: false },
       ],
     }));
     setNewStepByProject((prev) => ({ ...prev, [project.id]: '' }));

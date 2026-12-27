@@ -390,15 +390,20 @@ async function main() {
     const state = await fetchAppState({ ...app, syncDocs, syncLicenses });
     results.push(state);
 
+    const safeSlug = String(app.slug || app.name || 'app').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'app';
+    const docsDir = path.resolve('docs');
+    const licensesDir = path.resolve('licenses');
     if (syncDocs && state.docContent) {
-      await fs.writeFile(path.resolve('docs', \`\${app.slug}.md\`), state.docContent, 'utf8');
+      const targetDoc = path.resolve(docsDir, \`\${safeSlug}.md\`);
+      if (targetDoc.startsWith(docsDir + path.sep)) {
+        await fs.writeFile(targetDoc, state.docContent, 'utf8');
+      }
     }
     if (syncLicenses && state.licenseContent) {
-      await fs.writeFile(
-        path.resolve('licenses', \`\${app.slug}-LICENSE.txt\`),
-        state.licenseContent,
-        'utf8'
-      );
+      const targetLic = path.resolve(licensesDir, \`\${safeSlug}-LICENSE.txt\`);
+      if (targetLic.startsWith(licensesDir + path.sep)) {
+        await fs.writeFile(targetLic, state.licenseContent, 'utf8');
+      }
     }
   }
 

@@ -31,7 +31,7 @@ function base64ToBytes(base64: string): Uint8Array {
 
 async function deriveAesKey(password: string, salt: Uint8Array, iterations: number): Promise<CryptoKey> {
   const encoder = new TextEncoder();
-  const baseKey = await window.crypto.subtle.importKey(
+  const baseKey = await globalThis.crypto.subtle.importKey(
     'raw',
     encoder.encode(password),
     { name: 'PBKDF2' },
@@ -39,7 +39,7 @@ async function deriveAesKey(password: string, salt: Uint8Array, iterations: numb
     ['deriveKey']
   );
 
-  return window.crypto.subtle.deriveKey(
+  return globalThis.crypto.subtle.deriveKey(
     {
       name: 'PBKDF2',
       salt: salt as BufferSource,
@@ -69,19 +69,19 @@ export async function encryptVaultData(
   data: unknown,
   password: string
 ): Promise<EncryptedVaultEnvelope> {
-  if (!window.crypto?.subtle) {
+  if (!globalThis.crypto?.subtle) {
     throw new Error('L’API Web Crypto n’est pas disponible dans ce navigateur.');
   }
   if (password.length < 8) {
     throw new Error('Choisis un mot de passe d’au moins 8 caractères.');
   }
 
-  const salt = window.crypto.getRandomValues(new Uint8Array(16));
-  const iv = window.crypto.getRandomValues(new Uint8Array(12));
+  const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
   const key = await deriveAesKey(password, salt, PBKDF2_ITERATIONS);
 
   const plaintext = new TextEncoder().encode(JSON.stringify(data));
-  const encryptedBuffer = await window.crypto.subtle.encrypt(
+  const encryptedBuffer = await globalThis.crypto.subtle.encrypt(
     { name: 'AES-GCM', iv: iv as BufferSource },
     key,
     plaintext
@@ -103,17 +103,29 @@ export async function decryptVaultData<T = unknown>(
   envelope: EncryptedVaultEnvelope,
   password: string
 ): Promise<T> {
-  if (!window.crypto?.subtle) {
+  if (!globalThis.crypto?.subtle) {
     throw new Error('L’API Web Crypto n’est pas disponible dans ce navigateur.');
   }
   if (!password) {
     throw new Error('Mot de passe requis pour déchiffrer cette sauvegarde.');
   }
 
-  const iterations =
-    typeof envelope.iterations === 'number' && envelope.iterations >= 100_000
-      ? envelope.iterations
-      : PBKDF2_ITERATIONS;
+  const MIN_PBKDF2_ITERATIONS = 100_000;
+  const MAX_PBKDF2_ITERATIONS = 1_000_000;
+  let iterations = PBKDF2_ITERATIONS;
+  if (envelope.iterations !== undefined) {
+    if (
+      typeof envelope.iterations !== 'number' ||
+      !Number.isFinite(envelope.iterations) ||
+      envelope.iterations < MIN_PBKDF2_ITERATIONS ||
+      envelope.iterations > MAX_PBKDF2_ITERATIONS
+    ) {
+      throw new Error(
+        `Paramètre d’itérations PBKDF2 invalide (autorisé : ${MIN_PBKDF2_ITERATIONS} à ${MAX_PBKDF2_ITERATIONS}).`
+      );
+    }
+    iterations = Math.floor(envelope.iterations);
+  }
 
   const salt = base64ToBytes(envelope.salt);
   const iv = base64ToBytes(envelope.iv);
@@ -121,7 +133,7 @@ export async function decryptVaultData<T = unknown>(
 
   try {
     const key = await deriveAesKey(password, salt, iterations);
-    const decryptedBuffer = await window.crypto.subtle.decrypt(
+    const decryptedBuffer = await globalThis.crypto.subtle.decrypt(
       { name: 'AES-GCM', iv: iv as BufferSource },
       key,
       ciphertext as BufferSource

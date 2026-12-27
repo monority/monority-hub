@@ -645,7 +645,7 @@ export function ServicesView({
                           <a
                             href={safeHref}
                             target="_blank"
-                            rel="noreferrer"
+                            rel="noopener noreferrer"
                             className="inline-flex items-center gap-1 font-mono text-[var(--mr-text-primary)] underline-offset-2 hover:underline"
                           >
                             <Globe className="h-3 w-3 shrink-0 text-[var(--mr-text-tertiary)]" />

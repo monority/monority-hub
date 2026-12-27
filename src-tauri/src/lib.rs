@@ -229,11 +229,12 @@ async fn local_scan(
     path: String,
     session: State<'_, Mutex<AppSession>>,
 ) -> Result<ServerLocalScanPayload, String> {
-    {
+    let vault_dir = {
         let guard = session.lock().map_err(|_| "Erreur interne de session.".to_string())?;
         guard.require_vault_key(token.as_deref())?;
-    }
-    tokio::task::spawn_blocking(move || scan_local_directory(&path))
+        guard.store_path.parent().map(std::path::Path::to_path_buf)
+    };
+    tokio::task::spawn_blocking(move || scan_local_directory(&path, vault_dir.as_deref()))
         .await
         .map_err(|_| "Erreur interne du scanner local.".to_string())?
 }

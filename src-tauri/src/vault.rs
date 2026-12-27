@@ -256,3 +256,64 @@ pub fn decrypt_state_env_secrets(mut state: Value, key: &[u8; 32]) -> Value {
     }
     state
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn hashes_and_verifies_master_password_with_argon2id() {
+        let hash = hash_master_password("MonorityVault#2026").expect("hash ok");
+        assert!(verify_master_password("MonorityVault#2026", &hash));
+        assert!(!verify_master_password("WrongPassword", &hash));
+    }
+
+    #[test]
+    fn encrypts_and_decrypts_state_env_secrets_and_rejects_wrong_key() {
+        let salt = generate_vault_salt();
+        let key = derive_vault_key("MonorityVault#2026", &salt).expect("derive ok");
+        let wrong_key = derive_vault_key("OtherPassword#2026", &salt).expect("derive ok");
+
+        let raw_state = json!({
+            "envVars": [
+                { "id": "1", "key": "API_SECRET", "value": "top-secret-token" },
+                { "id": "2", "key": "EMPTY_VAR", "value": "" }
+            ]
+        });
+
+        let encrypted = encrypt_state_env_secrets(raw_state, &key).expect("encrypt ok");
+        let enc_val = encrypted["envVars"][0]["value"].as_str().unwrap();
+        assert!(enc_val.starts_with(ENVELOPE_PREFIX));
+        assert_eq!(encrypted["envVars"][1]["value"].as_str().unwrap(), "");
+
+        let decrypted = decrypt_state_env_secrets(encrypted.clone(), &key);
+        assert_eq!(decrypted["envVars"][0]["value"].as_str().unwrap(), "top-secret-token");
+
+        let wrong_dec = decrypt_state_env_secrets(encrypted, &wrong_key);
+        assert_eq!(wrong_dec["envVars"][0]["value"].as_str().unwrap(), "");
+    }
+
+    #[test]
+    fn manages_session_tokens_revocation_and_rate_limit() {
+        let mut session = AppSession::new(PathBuf::from("test-store.json"));
+        let key = [7u8; 32];
+        let (token, _) = session.issue_session(key);
+
+        assert!(session.verify_token(Some(&token)));
+        assert!(!session.verify_token(Some("invalid-token")));
+        assert_eq!(session.require_vault_key(Some(&token)).unwrap(), key);
+
+        session.revoke();
+        assert!(!session.verify_token(Some(&token)));
+        assert!(session.require_vault_key(Some(&token)).is_err());
+
+        for _ in 0..MAX_LOGIN_ATTEMPTS {
+            assert!(session.check_rate_limit());
+            session.record_failed_attempt();
+        }
+        assert!(!session.check_rate_limit());
+        session.clear_failed_attempts();
+        assert!(session.check_rate_limit());
+    }
+}

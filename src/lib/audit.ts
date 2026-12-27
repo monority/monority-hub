@@ -12,6 +12,7 @@ import type {
   VulnSeverity,
 } from '../types';
 import { isRemoteVersionNewer } from './github';
+import { createUniqueId } from './id';
 
 export function safeExternalUrl(rawUrl?: string): string | null {
   if (!rawUrl) return null;
@@ -465,7 +466,7 @@ export function mergeParsedEnvVars(
       };
     } else {
       next.push({
-        id: `env-${projectId}-${scope}-${item.key}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: createUniqueId(`env-${projectId}-${scope}-${item.key}`),
         projectId,
         key: item.key,
         value: hasRealValue ? item.value : '',

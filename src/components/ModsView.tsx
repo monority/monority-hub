@@ -660,7 +660,7 @@ export function ModsView({
                             <a
                               href={safeHref}
                               target="_blank"
-                              rel="noreferrer"
+                              rel="noopener noreferrer"
                               className="text-[var(--mr-text-tertiary)] hover:text-[var(--mr-text-primary)]"
                             >
                               <ExternalLink className="h-3 w-3" />

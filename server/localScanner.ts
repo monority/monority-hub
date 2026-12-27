@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { DATA_DIR } from './config.ts';
 
 // Skip heavy & non-manifest directories BEFORE entering them so scans finish in a few milliseconds
 const IGNORED_DIRS = new Set([
@@ -147,8 +148,8 @@ async function readManifestFileSafe(
   relPath: string
 ): Promise<RawScannedManifestFile | null> {
   try {
-    const st = await fs.stat(fullPath);
-    if (!st.isFile() || st.size > MAX_FILE_BYTES) return null;
+    const st = await fs.lstat(fullPath);
+    if (st.isSymbolicLink() || !st.isFile() || st.size > MAX_FILE_BYTES) return null;
     const content = await fs.readFile(fullPath, 'utf8');
     return { path: relPath, content };
   } catch {
@@ -283,6 +284,13 @@ async function scanSingleProjectDir(
   };
 }
 
+function isPathInside(candidate: string, baseDir: string): boolean {
+  const normCandidate = process.platform === 'win32' ? candidate.toLowerCase() : candidate;
+  const normBase = process.platform === 'win32' ? baseDir.toLowerCase() : baseDir;
+  const trimmedBase = normBase.endsWith(path.sep) ? normBase.slice(0, -1) : normBase;
+  return normCandidate === trimmedBase || normCandidate.startsWith(trimmedBase + path.sep);
+}
+
 export async function scanLocalDirectoryOnServer(
   rawFolderPath: string
 ): Promise<ServerLocalScanPayload> {
@@ -292,7 +300,31 @@ export async function scanLocalDirectoryOnServer(
     throw new Error('Renseigne un chemin de dossier local (ex. C:\\Users\\...\\projects).');
   }
 
-  const resolvedPath = path.resolve(expanded);
+  const candidatePath = path.resolve(expanded);
+  let resolvedPath: string;
+  try {
+    resolvedPath = await fs.realpath(candidatePath);
+  } catch {
+    throw new Error(`Dossier introuvable sur cette machine : ${candidatePath}`);
+  }
+
+  // Enforce filesystem confinement: only allow scanning inside configured root or user home directory
+  const allowedBaseRaw = process.env.HUB_LOCAL_SCAN_ROOT?.trim()
+    ? path.resolve(expandHomeDir(process.env.HUB_LOCAL_SCAN_ROOT))
+    : os.homedir();
+  const allowedBase = await fs.realpath(allowedBaseRaw).catch(() => path.resolve(allowedBaseRaw));
+  if (!isPathInside(resolvedPath, allowedBase)) {
+    throw new Error(
+      `Accès restreint : le scan local est limité à ton dossier utilisateur (${allowedBase}).`
+    );
+  }
+
+  // Never allow scanning the hub's own vault data directory
+  const realDataDir = await fs.realpath(DATA_DIR).catch(() => path.resolve(DATA_DIR));
+  if (isPathInside(resolvedPath, realDataDir)) {
+    throw new Error('Le dossier interne du coffre Monority Hub ne peut pas être scanné.');
+  }
+
   let rootStat;
   try {
     rootStat = await fs.stat(resolvedPath);

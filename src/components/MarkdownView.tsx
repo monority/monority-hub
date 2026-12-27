@@ -7,21 +7,34 @@ interface MarkdownViewProps {
   onSelectPath?: (path: string) => void;
 }
 
-function isSafeUrl(url: string): boolean {
-  if (url.startsWith('./') || url.startsWith('../') || url.startsWith('#')) return true;
+function sanitizeMarkdownHref(rawUrl: string): { href: string; external: boolean } | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.startsWith('//')) return null;
+  if (trimmed.startsWith('./') || trimmed.startsWith('../') || trimmed.startsWith('#')) {
+    return { href: trimmed, external: false };
+  }
   try {
-    const parsed = new URL(url, 'https://example.com');
-    return (
-      parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:'
-    );
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol === 'http:' ||
+      parsed.protocol === 'https:' ||
+      parsed.protocol === 'mailto:'
+    ) {
+      return {
+        href: parsed.href,
+        external: parsed.protocol === 'http:' || parsed.protocol === 'https:',
+      };
+    }
+    return null;
   } catch {
-    return false;
+    return null;
   }
 }
 
 function normalizeRelativeRepoPath(url: string): string | null {
-  if (!url.startsWith('./') && !url.startsWith('../')) return null;
-  const clean = url
+  const trimmed = url.trim();
+  if (!trimmed.startsWith('./') && !trimmed.startsWith('../')) return null;
+  const clean = trimmed
     .split('#')[0]
     .replace(/^(\.\.\/)+/, '')
     .replace(/^\.\//, '');
@@ -79,8 +92,9 @@ function renderInline(
     } else if (token.startsWith('**[') && token.endsWith(')**')) {
       const inner = token.slice(2, -2);
       const linkMatch = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(inner);
-      if (linkMatch && isSafeUrl(linkMatch[2])) {
-        const relPath = normalizeRelativeRepoPath(linkMatch[2]);
+      const safeLink = linkMatch ? sanitizeMarkdownHref(linkMatch[2]) : null;
+      if (linkMatch && safeLink) {
+        const relPath = normalizeRelativeRepoPath(safeLink.href);
         if (relPath && onSelectPath) {
           nodes.push(
             <button
@@ -96,9 +110,9 @@ function renderInline(
           nodes.push(
             <a
               key={`slink-${keyIdx++}`}
-              href={linkMatch[2]}
-              target={linkMatch[2].startsWith('http') ? '_blank' : undefined}
-              rel={linkMatch[2].startsWith('http') ? 'noopener noreferrer' : undefined}
+              href={safeLink.href}
+              target={safeLink.external ? '_blank' : undefined}
+              rel={safeLink.external ? 'noopener noreferrer' : undefined}
               className="font-semibold text-[var(--mr-accent-solid)] underline-offset-2 hover:underline"
             >
               {linkMatch[1]}
@@ -125,7 +139,8 @@ function renderInline(
       );
     } else if (token.startsWith('[')) {
       const linkMatch = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token);
-      if (linkMatch && isSafeUrl(linkMatch[2])) {
+      const safeLink = linkMatch ? sanitizeMarkdownHref(linkMatch[2]) : null;
+      if (linkMatch && safeLink) {
         const label = linkMatch[1];
         const isCodeLabel = label.startsWith('`') && label.endsWith('`');
         const labelNode = isCodeLabel ? (
@@ -135,7 +150,7 @@ function renderInline(
         ) : (
           label
         );
-        const relPath = normalizeRelativeRepoPath(linkMatch[2]);
+        const relPath = normalizeRelativeRepoPath(safeLink.href);
         if (relPath && onSelectPath) {
           nodes.push(
             <button
@@ -151,9 +166,9 @@ function renderInline(
           nodes.push(
             <a
               key={`link-${keyIdx++}`}
-              href={linkMatch[2]}
-              target={linkMatch[2].startsWith('http') ? '_blank' : undefined}
-              rel={linkMatch[2].startsWith('http') ? 'noopener noreferrer' : undefined}
+              href={safeLink.href}
+              target={safeLink.external ? '_blank' : undefined}
+              rel={safeLink.external ? 'noopener noreferrer' : undefined}
               className="text-[var(--mr-accent-solid)] underline-offset-2 hover:underline"
             >
               {labelNode}

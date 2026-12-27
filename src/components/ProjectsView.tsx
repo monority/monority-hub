@@ -632,17 +632,21 @@ export function ProjectsView({
                       </a>
                     );
                   })()}
-                  {(active.project.releaseRepo || active.project.repo) && (
-                    <a
-                      href={`https://github.com/${active.project.releaseRepo || active.project.repo}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[var(--mr-accent-solid)] hover:underline"
-                    >
-                      <span>GitHub</span>
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
-                  )}
+                  {(() => {
+                    const rawRepo = (active.project.releaseRepo || active.project.repo || '').trim();
+                    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(rawRepo)) return null;
+                    return (
+                      <a
+                        href={`https://github.com/${rawRepo}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[var(--mr-accent-solid)] hover:underline"
+                      >
+                        <span>GitHub</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    );
+                  })()}
                   <Button size="sm" variant="ghost" onClick={() => onNavigate('env')}>
                     .env ({envVars.filter((e) => e.projectId === active.project.id).length})
                   </Button>

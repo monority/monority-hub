@@ -18,6 +18,7 @@ import ortiumLicRaw from '../../licenses/ortium-LICENSE.txt?raw';
 import horlogeLicRaw from '../../licenses/horloge-LICENSE.txt?raw';
 import cqcLicRaw from '../../licenses/commit-quality-check-LICENSE.txt?raw';
 
+import { createUniqueId } from '../lib/id';
 import type {
   EnvVarEntry,
   HubRepoConfig,
@@ -92,7 +93,7 @@ export function createChecklistFromTemplate(
   templateKey: keyof typeof RELEASE_CHECKLIST_TEMPLATES
 ): ReleaseChecklistItem[] {
   return RELEASE_CHECKLIST_TEMPLATES[templateKey].items.map((label, idx) => ({
-    id: `chk-${templateKey}-${idx}-${Date.now().toString(36)}`,
+    id: createUniqueId(`chk-${templateKey}-${idx}`),
     label,
     done: false,
   }));

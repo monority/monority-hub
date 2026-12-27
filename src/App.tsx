@@ -28,6 +28,7 @@ import { ThemePicker } from './components/ThemePicker';
 import { VaultBackupModal } from './components/VaultBackupModal';
 import { useHubSync } from './hooks/useHubSync';
 import { useHubWorkspace } from './hooks/useHubWorkspace';
+import { isTauriRuntime } from './lib/apiClient';
 import type { ActiveSection, PrimaryWorkspace } from './types';
 
 // Lazy-loaded workspaces for lean initial bundle
@@ -150,6 +151,8 @@ export function App() {
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannerDefaultProjectId, setScannerDefaultProjectId] = useState<string | null>(null);
   const [vaultModalOpen, setVaultModalOpen] = useState(false);
+  const [vaultModalInitialTab, setVaultModalInitialTab] = useState<'export' | 'import'>('export');
+  const [vaultModalMigration, setVaultModalMigration] = useState(false);
 
   const activeWorkspace = sectionToWorkspace(activeSection);
 
@@ -179,6 +182,18 @@ export function App() {
   const handleOpenLocalScanner = (projectId?: string) => {
     setScannerDefaultProjectId(projectId ?? null);
     setScannerOpen(true);
+  };
+
+  const handleOpenVaultModal = () => {
+    setVaultModalInitialTab('export');
+    setVaultModalMigration(false);
+    setVaultModalOpen(true);
+  };
+
+  const handleOpenVaultMigration = () => {
+    setVaultModalInitialTab(isTauriRuntime() ? 'import' : 'export');
+    setVaultModalMigration(true);
+    setVaultModalOpen(true);
   };
 
   const projectBadgeCount =
@@ -478,7 +493,7 @@ export function App() {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setVaultModalOpen(true)}
+                onClick={handleOpenVaultModal}
                 iconLeading={<Lock className="h-3.5 w-3.5" />}
               >
                 <span className="hidden sm:inline">Sauvegarde</span>
@@ -665,6 +680,7 @@ export function App() {
                   onSetEnvVars={ws.setEnvVars}
                   onPullEnvFromGitHub={(id) => void sync.handlePullEnvTemplateOne(id)}
                   onOpenLocalScanner={handleOpenLocalScanner}
+                  onOpenVaultMigration={handleOpenVaultMigration}
                 />
               )}
 
@@ -750,7 +766,7 @@ export function App() {
         onSyncAll={() => void sync.handleSyncAll()}
         onAuditAllDeps={() => void sync.handleAuditAllDeps()}
         onOpenLocalScanner={() => handleOpenLocalScanner()}
-        onOpenVaultModal={() => setVaultModalOpen(true)}
+        onOpenVaultModal={handleOpenVaultModal}
       />
 
       {/* Local Folder Scanner Modal */}
@@ -767,6 +783,8 @@ export function App() {
       <VaultBackupModal
         open={vaultModalOpen}
         onClose={() => setVaultModalOpen(false)}
+        initialTab={vaultModalInitialTab}
+        migrationContext={vaultModalMigration}
         getFullSnapshot={ws.getFullSnapshot}
         onExportSanitizedJson={ws.handleExportSanitizedJson}
         onRestoreSnapshot={ws.handleRestoreSnapshot}
