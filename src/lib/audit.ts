@@ -59,6 +59,8 @@ export function classifySemverDiff(currentSpec: string, latestVersion?: string):
 export function parsePackageJsonDeps(rawJson: string): {
   name?: string;
   version?: string;
+  repository?: string;
+  homepage?: string;
   deps: DependencyCheck[];
   error?: string;
 } {
@@ -66,9 +68,18 @@ export function parsePackageJsonDeps(rawJson: string): {
     const parsed = JSON.parse(rawJson) as {
       name?: string;
       version?: string;
+      repository?: string | { url?: string };
+      homepage?: string;
       dependencies?: Record<string, string>;
       devDependencies?: Record<string, string>;
     };
+
+    const rawRepo =
+      typeof parsed.repository === 'string'
+        ? parsed.repository
+        : parsed.repository && typeof parsed.repository.url === 'string'
+          ? parsed.repository.url
+          : undefined;
 
     const deps: DependencyCheck[] = [];
     for (const [name, spec] of Object.entries(parsed.dependencies ?? {})) {
@@ -93,7 +104,13 @@ export function parsePackageJsonDeps(rawJson: string): {
         updateKind: 'unknown',
       });
     }
-    return { name: parsed.name, version: parsed.version, deps };
+    return {
+      name: parsed.name,
+      version: parsed.version,
+      repository: rawRepo,
+      homepage: typeof parsed.homepage === 'string' ? parsed.homepage : undefined,
+      deps,
+    };
   } catch {
     return { deps: [], error: 'JSON invalide : vérifie que le contenu est bien un package.json valide.' };
   }

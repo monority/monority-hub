@@ -17,6 +17,7 @@ import {
 import { scanLocalFolderServer } from '../lib/apiClient';
 import { createUniqueId } from '../lib/id';
 import {
+  matchLocalProjectForGitHubRepo,
   matchProjectForScan,
   scanRawLocalFiles,
   type LocalScanResult,
@@ -372,9 +373,11 @@ export function useHubSync({
     const updatesById = new Map<string, LocalScanResult>();
     const envMerges: Array<{ projectId: string; result: LocalScanResult }> = [];
     const auditQueue: Array<{ projectId: string; deps: DependencyCheck[] }> = [];
+    const newlyLinkedToSync: RepoEntry[] = [];
 
     let totalDepsCount = 0;
     let totalEnvCount = 0;
+    let autoLinkedGitCount = 0;
 
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
@@ -386,18 +389,27 @@ export function useHubSync({
       if (projectId === '__new__') {
         const cleanName = item.newProjectName.trim() || result.detectedName || result.rootFolderName;
         const id = createUniqueId(slugify(cleanName));
-        createdEntries.push({
+        const detectedRepo = result.detectedRepo || '';
+        const newEntry: RepoEntry = {
           id,
           slug: slugify(cleanName),
           name: cleanName,
           category: result.cargoTomlFiles.length > 0 ? 'app' : 'tool',
-          repo: '',
-          summary: `Projet local importé depuis ${result.rootFolderName}.`,
+          repo: detectedRepo,
+          summary: detectedRepo
+            ? `Dépôt ${detectedRepo} importé depuis ${result.rootFolderName}.`
+            : `Projet local importé depuis ${result.rootFolderName}.`,
           localPath: result.scannedPath || result.rootFolderName,
           localScannedAt: now,
           localDepsCount: initialDeps.length,
+          gitBranch: result.gitBranch,
           installedVersion: result.detectedVersion ? `v${result.detectedVersion}` : undefined,
-          latestVersion: result.detectedVersion ? `v${result.detectedVersion}` : '—',
+          // Keep latestVersion '—' if linked to GitHub so GitHub sync populates the true remote version
+          latestVersion: detectedRepo
+            ? '—'
+            : result.detectedVersion
+              ? `v${result.detectedVersion}`
+              : '—',
           dependencies: initialDeps.length > 0 ? initialDeps : undefined,
           depsCheckedAt: initialDeps.length > 0 ? now : undefined,
           licenseSpdx: 'LICENSE',
@@ -405,10 +417,24 @@ export function useHubSync({
           docPath: 'README.md',
           docMarkdown: `# ${cleanName}\n\nImporté localement depuis ${result.rootFolderName}.`,
           releases: [],
-        });
+        };
+        createdEntries.push(newEntry);
+        if (detectedRepo) {
+          autoLinkedGitCount += 1;
+          newlyLinkedToSync.push(newEntry);
+        }
         projectId = id;
       } else {
         updatesById.set(projectId, result);
+        const existing = projects.find((p) => p.id === projectId);
+        if (existing && !existing.repo && result.detectedRepo) {
+          autoLinkedGitCount += 1;
+          newlyLinkedToSync.push({
+            ...existing,
+            repo: result.detectedRepo,
+            gitBranch: result.gitBranch || existing.gitBranch,
+          });
+        }
       }
 
       if (importEnv && result.envFiles.length > 0) {
@@ -437,9 +463,11 @@ export function useHubSync({
         const initialDeps = importDeps ? res.dependencies : [];
         return {
           ...p,
+          repo: p.repo || res.detectedRepo || '',
           localScannedAt: now,
           localPath: res.scannedPath || res.rootFolderName || p.localPath,
           localDepsCount: importDeps ? initialDeps.length : p.localDepsCount,
+          gitBranch: res.gitBranch || p.gitBranch,
           installedVersion: res.detectedVersion ? `v${res.detectedVersion}` : p.installedVersion,
           ...(importDeps && initialDeps.length > 0
             ? {
@@ -474,13 +502,26 @@ export function useHubSync({
       items.length === 1
         ? items[0].result.rootFolderName
         : `${items.length} projets`;
+    const gitLinkNote =
+      autoLinkedGitCount > 0
+        ? ` · ${autoLinkedGitCount} lié${autoLinkedGitCount > 1 ? 's' : ''} à GitHub`
+        : '';
 
     setFeedback({
       tone: 'success',
-      message: `Scan PC importé (${scopeLabel}${speedNote}) : ${totalDepsCount} dép. · ${totalEnvCount} var. .env${
+      message: `Scan PC importé (${scopeLabel}${speedNote}) : ${totalDepsCount} dép. · ${totalEnvCount} var. .env${gitLinkNote}${
         auditQueue.length > 0 ? ' — audit npm/CVE en arrière-plan…' : '.'
       }`,
     });
+
+    // Background GitHub sync for projects whose GitHub remote was just discovered from .git/config
+    if (newlyLinkedToSync.length > 0) {
+      void (async () => {
+        for (const target of newlyLinkedToSync.slice(0, 8)) {
+          await syncSingleProject(target);
+        }
+      })();
+    }
 
     // Background npm + OSV.dev audit using shared npm TTL cache (never blocks modal or UI)
     if (auditQueue.length > 0) {
@@ -549,6 +590,8 @@ export function useHubSync({
                   resolvedPath: res.data.resolvedPath,
                   files: res.data.files,
                   skippedCount: res.data.skippedCount,
+                  gitRemoteRepo: undefined,
+                  gitBranch: undefined,
                 },
               ]
             : [];
@@ -559,11 +602,14 @@ export function useHubSync({
           rootFolderName: proj.folderName,
           scannedPath: proj.resolvedPath,
           skippedCount: proj.skippedCount,
+          gitRemoteRepo: proj.gitRemoteRepo,
+          gitBranch: proj.gitBranch,
         });
         if (
           parsed.packageJsonFiles.length === 0 &&
           parsed.cargoTomlFiles.length === 0 &&
-          parsed.envFiles.length === 0
+          parsed.envFiles.length === 0 &&
+          !parsed.detectedRepo
         ) {
           continue;
         }
@@ -578,7 +624,7 @@ export function useHubSync({
       if (batchItems.length === 0) {
         setFeedback({
           tone: 'warning',
-          message: `Aucun package.json, Cargo.toml ou .env trouvé dans ${res.data.resolvedPath}.`,
+          message: `Aucun package.json, Cargo.toml, .env ou dépôt Git trouvé dans ${res.data.resolvedPath}.`,
         });
         return false;
       }
@@ -644,6 +690,51 @@ export function useHubSync({
     });
   };
 
+  const handleLinkProjectToGitHub = async (
+    projectId: string,
+    rawRepoInput: string
+  ): Promise<boolean> => {
+    const slug = parseGitHubRepo(rawRepoInput);
+    if (!slug) {
+      setFeedback({
+        tone: 'error',
+        message: 'Format GitHub invalide. Utilise "utilisateur/depot" ou une URL github.com.',
+      });
+      return false;
+    }
+
+    const target = projects.find((p) => p.id === projectId);
+    if (!target) return false;
+
+    const updatedTarget: RepoEntry = {
+      ...target,
+      repo: slug,
+      releaseUrl: target.releaseUrl || `https://github.com/${slug}/releases`,
+      syncError: undefined,
+    };
+
+    setProjects((prev) =>
+      prev.map((p) => (p.id === projectId ? updatedTarget : p))
+    );
+    setSyncingIds((prev) => new Set(prev).add(projectId));
+
+    const res = await syncSingleProject(updatedTarget);
+
+    setSyncingIds((prev) => {
+      const next = new Set(prev);
+      next.delete(projectId);
+      return next;
+    });
+
+    setFeedback({
+      tone: res.ok ? 'success' : 'warning',
+      message: res.ok
+        ? `${target.name} lié à ${slug} (${res.note || 'synchronisé'}).`
+        : `${target.name} lié à ${slug} (${res.note || 'dépôt privé ou sans release publique'}).`,
+    });
+    return true;
+  };
+
   const handleAddGitHubRepo = async (input: string, category: ItemCategory) => {
     const slug = parseGitHubRepo(input);
     if (!slug) {
@@ -659,10 +750,62 @@ export function useHubSync({
       return;
     }
 
+    // If a matching local-only project already exists, link it instead of creating a duplicate
+    const existingLocal = matchLocalProjectForGitHubRepo(slug, projects);
+
     setAddingRepo(true);
     setFeedback(null);
     const res = await fetchGitHubRepoBundle(slug);
     setAddingRepo(false);
+
+    if (existingLocal) {
+      const now = new Date().toISOString();
+      if (res.data) {
+        const d = res.data;
+        setProjects((prev) =>
+          prev.map((p) =>
+            p.id === existingLocal.id
+              ? {
+                  ...p,
+                  repo: d.repoSlug,
+                  summary: p.summary.startsWith('Projet local importé') ? d.description : p.summary,
+                  homepage: p.homepage || d.homepage,
+                  latestVersion: d.latestVersion,
+                  releaseUrl: d.releases[0]?.htmlUrl || `https://github.com/${d.repoSlug}/releases`,
+                  publishedAt: d.releases[0]?.publishedAt || p.publishedAt,
+                  pushedAt: d.pushedAt || p.pushedAt,
+                  licenseSpdx: d.licenseSpdx || p.licenseSpdx,
+                  licenseText: d.licenseText || p.licenseText,
+                  docMarkdown: d.readmeMarkdown || p.docMarkdown,
+                  releases: d.releases.length > 0 ? d.releases : p.releases,
+                  lastSyncedAt: now,
+                  syncError: undefined,
+                }
+              : p
+          )
+        );
+        setSelectedProjectId(existingLocal.id);
+        setFeedback({
+          tone: 'success',
+          message: `${d.repoSlug} lié automatiquement au projet PC existant "${existingLocal.name}".`,
+        });
+        return;
+      }
+
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === existingLocal.id
+            ? { ...p, repo: slug, syncError: res.error }
+            : p
+        )
+      );
+      setSelectedProjectId(existingLocal.id);
+      setFeedback({
+        tone: 'warning',
+        message: `${slug} lié au projet PC "${existingLocal.name}" en mode privé (${res.error || 'inaccessible publiquement'}).`,
+      });
+      return;
+    }
 
     if (res.data) {
       const d = res.data;
@@ -763,15 +906,19 @@ export function useHubSync({
       return;
     }
 
-    const existingSlugs = new Set(projects.map((p) => p.repo.toLowerCase()));
-    const newOnes = res.repos.filter(
+    const existingSlugs = new Set(
+      projects
+        .map((p) => parseGitHubRepo(p.repo)?.toLowerCase() || p.repo.toLowerCase())
+        .filter(Boolean)
+    );
+    const discovered = res.repos.filter(
       (r) =>
         !existingSlugs.has(r.fullName.toLowerCase()) &&
         !r.name.endsWith('-releases') &&
         r.name !== config.repoName
     );
 
-    if (newOnes.length === 0) {
+    if (discovered.length === 0) {
       setFeedback({
         tone: 'neutral',
         message: `Tous les dépôts publics de @${config.owner} sont déjà dans le hub.`,
@@ -779,27 +926,66 @@ export function useHubSync({
       return;
     }
 
-    const created: RepoEntry[] = newOnes.map((r) => ({
-      id: createUniqueId(slugify(r.name)),
-      slug: slugify(r.name),
-      name: r.name,
-      category: 'app',
-      repo: r.fullName,
-      summary: r.description,
-      homepage: r.homepage,
-      latestVersion: '—',
-      pushedAt: r.pushedAt,
-      licenseSpdx: r.licenseSpdx,
-      licenseText: `Licence ${r.licenseSpdx} — ${r.fullName}`,
-      docPath: 'README.md',
-      docMarkdown: `# ${r.name}\n\n${r.description}`,
-      releases: [],
-    }));
+    const linkedPatches = new Map<string, Partial<RepoEntry>>();
+    const availableLocals = projects.filter((p) => !p.repo.trim());
+    const usedLocalIds = new Set<string>();
+    const created: RepoEntry[] = [];
 
-    setProjects((prev) => [...created, ...prev]);
+    for (const r of discovered) {
+      const candidate = matchLocalProjectForGitHubRepo(
+        r.fullName,
+        availableLocals.filter((p) => !usedLocalIds.has(p.id))
+      );
+      if (candidate) {
+        usedLocalIds.add(candidate.id);
+        linkedPatches.set(candidate.id, {
+          repo: r.fullName,
+          pushedAt: r.pushedAt || candidate.pushedAt,
+          homepage: candidate.homepage || r.homepage,
+          licenseSpdx: candidate.licenseSpdx === 'LICENSE' ? r.licenseSpdx : candidate.licenseSpdx,
+          releaseUrl: candidate.releaseUrl || `https://github.com/${r.fullName}/releases`,
+        });
+      } else {
+        created.push({
+          id: createUniqueId(slugify(r.name)),
+          slug: slugify(r.name),
+          name: r.name,
+          category: 'app',
+          repo: r.fullName,
+          summary: r.description,
+          homepage: r.homepage,
+          latestVersion: '—',
+          pushedAt: r.pushedAt,
+          licenseSpdx: r.licenseSpdx,
+          licenseText: `Licence ${r.licenseSpdx} — ${r.fullName}`,
+          docPath: 'README.md',
+          docMarkdown: `# ${r.name}\n\n${r.description}`,
+          releases: [],
+        });
+      }
+    }
+
+    setProjects((prev) => {
+      const updated = prev.map((p) => {
+        const patch = linkedPatches.get(p.id);
+        return patch ? { ...p, ...patch } : p;
+      });
+      return created.length > 0 ? [...created, ...updated] : updated;
+    });
+
+    const parts: string[] = [];
+    if (linkedPatches.size > 0) {
+      parts.push(
+        `${linkedPatches.size} projet${linkedPatches.size > 1 ? 's' : ''} PC relié${linkedPatches.size > 1 ? 's' : ''} à GitHub`
+      );
+    }
+    if (created.length > 0) {
+      parts.push(`${created.length} nouveau(x) dépôt(s) public(s) importé(s)`);
+    }
+
     setFeedback({
       tone: 'success',
-      message: `${created.length} nouveau(x) dépôt(s) public(s) importé(s) depuis @${config.owner}.`,
+      message: `@${config.owner} : ${parts.join(' · ')}.`,
     });
   };
 
@@ -853,6 +1039,7 @@ export function useHubSync({
     handleApplyLocalScanBatch,
     handleQuickScanWorkspace,
     handlePullEnvTemplateOne,
+    handleLinkProjectToGitHub,
     handleAddGitHubRepo,
     handleAddManualProject,
     handleScanAccount,

@@ -319,6 +319,169 @@ export function useHubWorkspace() {
     setFeedback({ tone: 'neutral', message: 'Projet retiré du hub.' });
   };
 
+  const handleMergeProjects = (localSourceId: string, githubTargetId: string) => {
+    if (localSourceId === githubTargetId) return;
+    const localProj = projects.find((p) => p.id === localSourceId);
+    const targetProj = projects.find((p) => p.id === githubTargetId);
+    if (!localProj || !targetProj) return;
+
+    setProjects((prev) =>
+      prev
+        .filter((p) => p.id !== localSourceId)
+        .map((p) => {
+          if (p.id !== githubTargetId) return p;
+          const mergedDeps =
+            (localProj.dependencies?.length ?? 0) > 0
+              ? localProj.dependencies
+              : p.dependencies;
+          return {
+            ...p,
+            localPath: localProj.localPath || p.localPath,
+            localScannedAt: localProj.localScannedAt || p.localScannedAt,
+            localDepsCount: localProj.localDepsCount ?? p.localDepsCount,
+            gitBranch: localProj.gitBranch || p.gitBranch,
+            installedVersion: localProj.installedVersion || p.installedVersion,
+            dependencies: mergedDeps,
+            depsCheckedAt: localProj.depsCheckedAt || p.depsCheckedAt,
+            cveCheckedAt: localProj.cveCheckedAt || p.cveCheckedAt,
+            repo: p.repo || localProj.repo,
+          };
+        })
+    );
+
+    // Re-point .env entries from localSourceId to githubTargetId (deduping by scope+key)
+    setEnvVars((prev) => {
+      const existingKeys = new Set(
+        prev
+          .filter((e) => e.projectId === githubTargetId)
+          .map((e) => `${e.scope}:${e.key}`)
+      );
+      const next: EnvVarEntry[] = [];
+      for (const entry of prev) {
+        if (entry.projectId !== localSourceId) {
+          next.push(entry);
+          continue;
+        }
+        const sig = `${entry.scope}:${entry.key}`;
+        if (existingKeys.has(sig)) {
+          // If the local duplicate has a configured value and target didn't, prefer local value
+          const targetIdx = next.findIndex(
+            (e) =>
+              e.projectId === githubTargetId &&
+              e.scope === entry.scope &&
+              e.key === entry.key
+          );
+          if (targetIdx >= 0 && !next[targetIdx].configured && entry.configured) {
+            next[targetIdx] = {
+              ...next[targetIdx],
+              value: entry.value,
+              configured: true,
+              updatedAt: entry.updatedAt,
+            };
+          }
+          continue;
+        }
+        existingKeys.add(sig);
+        next.push({ ...entry, projectId: githubTargetId });
+      }
+      return next;
+    });
+
+    setServices((prev) =>
+      prev.map((s) => (s.projectId === localSourceId ? { ...s, projectId: githubTargetId } : s))
+    );
+    setRunbooks((prev) =>
+      prev.map((r) => (r.projectId === localSourceId ? { ...r, projectId: githubTargetId } : r))
+    );
+    setWatchlist((prev) =>
+      prev.map((w) => (w.projectId === localSourceId ? { ...w, projectId: githubTargetId } : w))
+    );
+    if (selectedProjectId === localSourceId) {
+      setSelectedProjectId(githubTargetId);
+    }
+
+    setFeedback({
+      tone: 'success',
+      message: `Projet local "${localProj.name}" lié et fusionné avec "${targetProj.name}" (${targetProj.repo}).`,
+    });
+  };
+
+  const handleMergeDuplicatePairs = (
+    pairs: Array<{ localProject: RepoEntry; githubProject: RepoEntry }>
+  ) => {
+    if (pairs.length === 0) return;
+    const mapLocalToTarget = new Map(
+      pairs.map((pair) => [pair.localProject.id, pair.githubProject.id])
+    );
+    const localById = new Map(pairs.map((pair) => [pair.localProject.id, pair.localProject]));
+    const targetByLocal = new Map(
+      pairs.map((pair) => [pair.githubProject.id, pair.localProject])
+    );
+
+    setProjects((prev) =>
+      prev
+        .filter((p) => !localById.has(p.id))
+        .map((p) => {
+          const localProj = targetByLocal.get(p.id);
+          if (!localProj) return p;
+          return {
+            ...p,
+            localPath: localProj.localPath || p.localPath,
+            localScannedAt: localProj.localScannedAt || p.localScannedAt,
+            localDepsCount: localProj.localDepsCount ?? p.localDepsCount,
+            gitBranch: localProj.gitBranch || p.gitBranch,
+            installedVersion: localProj.installedVersion || p.installedVersion,
+            dependencies:
+              (localProj.dependencies?.length ?? 0) > 0
+                ? localProj.dependencies
+                : p.dependencies,
+            depsCheckedAt: localProj.depsCheckedAt || p.depsCheckedAt,
+            cveCheckedAt: localProj.cveCheckedAt || p.cveCheckedAt,
+          };
+        })
+    );
+
+    setEnvVars((prev) => {
+      const seen = new Set<string>();
+      const out: EnvVarEntry[] = [];
+      for (const entry of prev) {
+        const mappedId = mapLocalToTarget.get(entry.projectId) ?? entry.projectId;
+        const sig = `${mappedId}:${entry.scope}:${entry.key}`;
+        if (seen.has(sig)) continue;
+        seen.add(sig);
+        out.push(mappedId === entry.projectId ? entry : { ...entry, projectId: mappedId });
+      }
+      return out;
+    });
+
+    setServices((prev) =>
+      prev.map((s) =>
+        s.projectId && mapLocalToTarget.has(s.projectId)
+          ? { ...s, projectId: mapLocalToTarget.get(s.projectId) }
+          : s
+      )
+    );
+    setRunbooks((prev) =>
+      prev.map((r) =>
+        r.projectId && mapLocalToTarget.has(r.projectId)
+          ? { ...r, projectId: mapLocalToTarget.get(r.projectId) }
+          : r
+      )
+    );
+    setWatchlist((prev) =>
+      prev.map((w) =>
+        w.projectId && mapLocalToTarget.has(w.projectId)
+          ? { ...w, projectId: mapLocalToTarget.get(w.projectId) }
+          : w
+      )
+    );
+
+    setFeedback({
+      tone: 'success',
+      message: `${pairs.length} doublon${pairs.length > 1 ? 's' : ''} PC ↔ GitHub fusionné${pairs.length > 1 ? 's' : ''}.`,
+    });
+  };
+
   const handleEditEntryField = (
     appId: string,
     field: 'docMarkdown' | 'licenseText',
@@ -563,6 +726,8 @@ export function useHubWorkspace() {
     handleCopyText,
     handleUpdateProject,
     handleDeleteProject,
+    handleMergeProjects,
+    handleMergeDuplicatePairs,
     handleEditEntryField,
     handleAddService,
     handleUpdateService,

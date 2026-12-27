@@ -1,5 +1,6 @@
 import type { DependencyCheck, EnvScope, RepoEntry } from '../types';
 import { cleanSemverSpec, parseEnvFileContent, parsePackageJsonDeps, type ParsedEnvLine } from './audit';
+import { parseGitHubRepo } from './github';
 
 // Skip heavy & non-manifest directories BEFORE entering them
 const IGNORED_SEGMENTS = new Set([
@@ -55,6 +56,8 @@ export interface LocalScanResult {
   scannedPath?: string;
   detectedName?: string;
   detectedVersion?: string;
+  detectedRepo?: string;
+  gitBranch?: string;
   packageJsonFiles: string[];
   cargoTomlFiles: string[];
   dependencies: DependencyCheck[];
@@ -118,12 +121,14 @@ export function filterCandidateFileList(fileList: FileList): Array<{ file: File;
 export function parseCargoTomlDeps(rawToml: string): {
   name?: string;
   version?: string;
+  repository?: string;
   deps: DependencyCheck[];
 } {
   const lines = rawToml.replace(/\r\n/g, '\n').split('\n');
   let section = '';
   let pkgName: string | undefined;
   let pkgVersion: string | undefined;
+  let pkgRepository: string | undefined;
   const deps: DependencyCheck[] = [];
 
   for (const rawLine of lines) {
@@ -141,6 +146,8 @@ export function parseCargoTomlDeps(rawToml: string): {
       if (nameMatch) pkgName = nameMatch[1];
       const verMatch = /^version\s*=\s*"([^"]+)"/.exec(withoutComment);
       if (verMatch) pkgVersion = verMatch[1];
+      const repoMatch = /^repository\s*=\s*"([^"]+)"/.exec(withoutComment);
+      if (repoMatch) pkgRepository = repoMatch[1];
       continue;
     }
 
@@ -178,16 +185,25 @@ export function parseCargoTomlDeps(rawToml: string): {
     });
   }
 
-  return { name: pkgName, version: pkgVersion, deps };
+  return { name: pkgName, version: pkgVersion, repository: pkgRepository, deps };
 }
 
 export function scanRawLocalFiles(
   files: Array<{ path: string; content: string }>,
-  meta?: { rootFolderName?: string; scannedPath?: string; skippedCount?: number }
+  meta?: {
+    rootFolderName?: string;
+    scannedPath?: string;
+    skippedCount?: number;
+    gitRemoteRepo?: string;
+    gitBranch?: string;
+  }
 ): LocalScanResult {
   let rootFolderName = meta?.rootFolderName || '';
   let detectedName: string | undefined;
   let detectedVersion: string | undefined;
+  let detectedRepo: string | undefined = meta?.gitRemoteRepo
+    ? parseGitHubRepo(meta.gitRemoteRepo) ?? undefined
+    : undefined;
   const packageJsonFiles: string[] = [];
   const cargoTomlFiles: string[] = [];
   const envFiles: ScannedEnvFile[] = [];
@@ -216,7 +232,16 @@ export function scanRawLocalFiles(
       const parsed = parsePackageJsonDeps(item.content);
       if (!parsed.error) {
         if (!detectedName && parsed.name && segments.length <= 2) detectedName = parsed.name;
-        if (!detectedVersion && parsed.version && segments.length <= 2) detectedVersion = parsed.version;
+        if (
+          (!detectedVersion || detectedVersion === '0.0.0') &&
+          parsed.version &&
+          segments.length <= 2
+        ) {
+          detectedVersion = parsed.version;
+        }
+        if (!detectedRepo && parsed.repository && segments.length <= 2) {
+          detectedRepo = parseGitHubRepo(parsed.repository) ?? undefined;
+        }
         for (const dep of parsed.deps) {
           const key = `npm:${dep.name}`;
           if (!depMap.has(key)) depMap.set(key, { ...dep, ecosystem: 'npm' });
@@ -226,7 +251,12 @@ export function scanRawLocalFiles(
       cargoTomlFiles.push(cleanPath);
       const parsed = parseCargoTomlDeps(item.content);
       if (!detectedName && parsed.name) detectedName = parsed.name;
-      if (!detectedVersion && parsed.version) detectedVersion = parsed.version;
+      if ((!detectedVersion || detectedVersion === '0.0.0') && parsed.version) {
+        detectedVersion = parsed.version;
+      }
+      if (!detectedRepo && parsed.repository) {
+        detectedRepo = parseGitHubRepo(parsed.repository) ?? undefined;
+      }
       for (const dep of parsed.deps) {
         const key = `crates.io:${dep.name}`;
         if (!depMap.has(key)) depMap.set(key, dep);
@@ -249,6 +279,8 @@ export function scanRawLocalFiles(
     scannedPath: meta?.scannedPath,
     detectedName,
     detectedVersion,
+    detectedRepo,
+    gitBranch: meta?.gitBranch,
     packageJsonFiles,
     cargoTomlFiles,
     dependencies: Array.from(depMap.values()),
@@ -352,19 +384,97 @@ function normalizeMatchKey(value?: string): string {
     .replace(/[^a-z0-9]+/g, '');
 }
 
+function normalizeFsPath(value?: string): string {
+  return (value ?? '').trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+function getPathBaseName(value?: string): string {
+  const norm = normalizeFsPath(value);
+  if (!norm) return '';
+  const parts = norm.split('/').filter(Boolean);
+  return parts[parts.length - 1] ?? '';
+}
+
+function tokenizeName(value?: string): string[] {
+  const STOPWORDS = new Set([
+    'app',
+    'web',
+    'site',
+    'lib',
+    'frontend',
+    'backend',
+    'fullstack',
+    'react',
+    'vite',
+    'next',
+    'tauri',
+    'node',
+    'cli',
+    'api',
+    'ui',
+    'dev',
+    'client',
+    'server',
+    'project',
+    'repo',
+    'monorepo',
+  ]);
+  return (value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/^@[^/]+\//, '')
+    .split(/[^a-z0-9]+/)
+    .filter((tok) => tok.length >= 3 && !STOPWORDS.has(tok));
+}
+
+function fuzzyNamesMatch(a?: string, b?: string): boolean {
+  const keyA = normalizeMatchKey(a);
+  const keyB = normalizeMatchKey(b);
+  if (!keyA || !keyB) return false;
+  if (keyA === keyB) return true;
+
+  // Strip common prefix/suffix tokens like frontend-horloges-react <-> horloge
+  const toksA = tokenizeName(a);
+  const toksB = tokenizeName(b);
+  if (toksA.length === 0 || toksB.length === 0) return false;
+
+  const coreA = toksA.join('');
+  const coreB = toksB.join('');
+  if (coreA.length >= 4 && coreB.length >= 4) {
+    if (coreA === coreB) return true;
+    // Allow plural 's' difference (e.g. horloges <-> horloge)
+    if (coreA.replace(/s$/, '') === coreB.replace(/s$/, '')) return true;
+  }
+  return false;
+}
+
 /**
- * Automatically finds the best matching Hub project for a scanned folder
- * (by localPath, GitHub repo name, npmPackage, package.json name, slug, or folder name).
+ * Automatically finds the best matching Hub project for a scanned folder:
+ * 1. Exact GitHub repo slug (from `.git/config` or `package.json` `repository`)
+ * 2. Exact `localPath` match
+ * 3. Exact `npmPackage`, repo short name, or slug match
+ * 4. Normalized alphanumeric match
+ * 5. Smart core-token match (ignores prefixes/suffixes like frontend-*-react)
  */
 export function matchProjectForScan(
   scan: LocalScanResult,
   projects: RepoEntry[]
 ): RepoEntry | null {
-  const scannedPathNorm = scan.scannedPath?.replace(/\\/g, '/').toLowerCase();
+  // Pass 0: deterministic match via `.git/config` or manifest `repository` GitHub slug
+  const detectedSlug = scan.detectedRepo ? parseGitHubRepo(scan.detectedRepo)?.toLowerCase() : null;
+  if (detectedSlug) {
+    const byGitRemote = projects.find((p) => {
+      const repoSlug = parseGitHubRepo(p.repo)?.toLowerCase();
+      const relSlug = p.releaseRepo ? parseGitHubRepo(p.releaseRepo)?.toLowerCase() : null;
+      return repoSlug === detectedSlug || relSlug === detectedSlug;
+    });
+    if (byGitRemote) return byGitRemote;
+  }
+
+  // Pass 1: exact normalized localPath
+  const scannedPathNorm = normalizeFsPath(scan.scannedPath);
   if (scannedPathNorm) {
-    const byPath = projects.find(
-      (p) => p.localPath && p.localPath.replace(/\\/g, '/').toLowerCase() === scannedPathNorm
-    );
+    const byPath = projects.find((p) => p.localPath && normalizeFsPath(p.localPath) === scannedPathNorm);
     if (byPath) return byPath;
   }
 
@@ -373,14 +483,16 @@ export function matchProjectForScan(
   const folderKey = normalizeMatchKey(scan.rootFolderName);
   const pkgKey = normalizeMatchKey(scan.detectedName);
 
-  // Pass 1: exact npmPackage, repo short name, or slug match
+  // Pass 2: exact npmPackage, repo short name, localPath basename, or slug match
   for (const p of projects) {
-    const repoShort = (p.repo.split('/')[1] || '').toLowerCase();
+    const repoShort = (parseGitHubRepo(p.repo)?.split('/')[1] || p.repo.split('/')[1] || '').toLowerCase();
     const npmPkg = (p.npmPackage || '').toLowerCase();
     const slug = p.slug.toLowerCase();
+    const existingBase = getPathBaseName(p.localPath);
     if (
       (pkgRaw && npmPkg && pkgRaw === npmPkg) ||
       (folderRaw && repoShort && folderRaw === repoShort) ||
+      (folderRaw && existingBase && folderRaw === existingBase) ||
       (folderRaw && slug && folderRaw === slug) ||
       (pkgRaw && slug && pkgRaw === slug)
     ) {
@@ -388,14 +500,17 @@ export function matchProjectForScan(
     }
   }
 
-  // Pass 2: normalized alphanumeric match (e.g. "lib-monority-react" / "monority-ui" / "Gym Empire")
+  // Pass 3: normalized alphanumeric match (e.g. "lib-monority-react" / "monority-ui" / "Gym Empire")
   for (const p of projects) {
-    const repoKey = normalizeMatchKey(p.repo.split('/')[1]);
-    const nameKey = normalizeMatchKey(p.name);
-    const slugKey = normalizeMatchKey(p.slug);
-    const npmKey = normalizeMatchKey(p.npmPackage);
+    const repoShort = parseGitHubRepo(p.repo)?.split('/')[1] || p.repo.split('/')[1];
+    const candidates = [
+      normalizeMatchKey(repoShort),
+      normalizeMatchKey(p.name),
+      normalizeMatchKey(p.slug),
+      normalizeMatchKey(p.npmPackage),
+      normalizeMatchKey(getPathBaseName(p.localPath)),
+    ].filter(Boolean);
 
-    const candidates = [repoKey, nameKey, slugKey, npmKey].filter(Boolean);
     if (
       (folderKey && candidates.includes(folderKey)) ||
       (pkgKey && candidates.includes(pkgKey))
@@ -404,7 +519,95 @@ export function matchProjectForScan(
     }
   }
 
+  // Pass 4: core-token match (e.g. "frontend-horloges-react" <-> "horloge")
+  for (const p of projects) {
+    const repoShort = parseGitHubRepo(p.repo)?.split('/')[1] || p.repo.split('/')[1];
+    const targets = [repoShort, p.name, p.slug, p.npmPackage];
+    if (
+      targets.some(
+        (t) =>
+          (scan.rootFolderName && fuzzyNamesMatch(scan.rootFolderName, t)) ||
+          (scan.detectedName && fuzzyNamesMatch(scan.detectedName, t))
+      )
+    ) {
+      return p;
+    }
+  }
+
   return null;
+}
+
+/**
+ * Finds an existing local-only project (`!p.repo`) that corresponds to a GitHub repository
+ * so scanning/adding from GitHub links to the local PC entry instead of creating a duplicate.
+ */
+export function matchLocalProjectForGitHubRepo(
+  repoFullName: string,
+  projects: RepoEntry[]
+): RepoEntry | null {
+  const parsedSlug = parseGitHubRepo(repoFullName);
+  if (!parsedSlug) return null;
+  const repoShort = parsedSlug.split('/')[1] || parsedSlug;
+  const repoKey = normalizeMatchKey(repoShort);
+
+  const localOnly = projects.filter((p) => !p.repo.trim());
+  for (const p of localOnly) {
+    const base = getPathBaseName(p.localPath);
+    const keys = [
+      normalizeMatchKey(p.name),
+      normalizeMatchKey(p.slug),
+      normalizeMatchKey(base),
+      normalizeMatchKey(p.npmPackage),
+    ].filter(Boolean);
+    if (repoKey && keys.includes(repoKey)) return p;
+  }
+
+  for (const p of localOnly) {
+    const base = getPathBaseName(p.localPath);
+    if (
+      fuzzyNamesMatch(repoShort, p.name) ||
+      fuzzyNamesMatch(repoShort, p.slug) ||
+      fuzzyNamesMatch(repoShort, base)
+    ) {
+      return p;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Detects duplicate pairs currently in the Hub where one entry is local-only (PC)
+ * and another is GitHub-only (not yet scanned locally) for the same project.
+ */
+export function findDuplicateProjectPairs(
+  projects: RepoEntry[]
+): Array<{ localProject: RepoEntry; githubProject: RepoEntry }> {
+  const localOnly = projects.filter((p) => !p.repo.trim() && Boolean(p.localPath || p.localScannedAt));
+  const githubOnly = projects.filter((p) => Boolean(p.repo.trim()) && !p.localPath);
+  const usedGitHubIds = new Set<string>();
+  const pairs: Array<{ localProject: RepoEntry; githubProject: RepoEntry }> = [];
+
+  for (const loc of localOnly) {
+    const fakeScan: LocalScanResult = {
+      rootFolderName: getPathBaseName(loc.localPath) || loc.slug || loc.name,
+      scannedPath: loc.localPath,
+      detectedName: loc.name,
+      packageJsonFiles: [],
+      cargoTomlFiles: [],
+      dependencies: [],
+      envFiles: [],
+      skippedCount: 0,
+    };
+    const candidates = githubOnly.filter((g) => !usedGitHubIds.has(g.id));
+    const match = matchProjectForScan(fakeScan, candidates);
+    if (match) {
+      usedGitHubIds.add(match.id);
+      pairs.push({ localProject: loc, githubProject: match });
+    }
+  }
+
+  return pairs;
 }
 
 export interface DirectoryHandleLike {
@@ -432,6 +635,8 @@ export function parseMultiProjectSnapshot(rawText: string): LocalScanResult[] | 
       projects?: Array<{
         folderName?: string;
         resolvedPath?: string;
+        gitRemoteRepo?: string;
+        gitBranch?: string;
         files?: Array<{ path: string; content: string }>;
       }>;
     };
@@ -439,15 +644,19 @@ export function parseMultiProjectSnapshot(rawText: string): LocalScanResult[] | 
 
     const results: LocalScanResult[] = [];
     for (const proj of parsed.projects.slice(0, 40)) {
-      if (!Array.isArray(proj.files) || proj.files.length === 0) continue;
-      const scanned = scanRawLocalFiles(proj.files, {
+      const projFiles = Array.isArray(proj.files) ? proj.files : [];
+      if (projFiles.length === 0 && !proj.gitRemoteRepo) continue;
+      const scanned = scanRawLocalFiles(projFiles, {
         rootFolderName: proj.folderName || 'Projet local',
         scannedPath: proj.resolvedPath,
+        gitRemoteRepo: proj.gitRemoteRepo,
+        gitBranch: proj.gitBranch,
       });
       if (
         scanned.packageJsonFiles.length > 0 ||
         scanned.cargoTomlFiles.length > 0 ||
-        scanned.envFiles.length > 0
+        scanned.envFiles.length > 0 ||
+        Boolean(scanned.detectedRepo)
       ) {
         results.push(scanned);
       }

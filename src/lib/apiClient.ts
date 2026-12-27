@@ -217,6 +217,8 @@ export interface ServerScannedProject {
   resolvedPath: string;
   files: Array<{ path: string; content: string }>;
   skippedCount: number;
+  gitRemoteRepo?: string;
+  gitBranch?: string;
 }
 
 export interface ServerLocalScanResponse {

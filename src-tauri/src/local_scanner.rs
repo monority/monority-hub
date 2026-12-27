@@ -65,6 +65,10 @@ pub struct ServerScannedProject {
     pub resolved_path: String,
     pub files: Vec<RawScannedManifestFile>,
     pub skipped_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub git_remote_repo: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub git_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -134,6 +138,152 @@ fn read_manifest_safe(full_path: &Path, rel_path: String) -> Option<RawScannedMa
     })
 }
 
+const MAX_GIT_META_BYTES: u64 = 64 * 1024;
+
+fn is_valid_github_segment(seg: &str) -> bool {
+    !seg.is_empty()
+        && seg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-')
+}
+
+fn extract_github_slug_from_remote_url(raw_url: &str) -> Option<String> {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let idx = lower.find("github.com")?;
+    let after_host = &trimmed[idx + "github.com".len()..];
+    let rest = after_host
+        .strip_prefix(':')
+        .or_else(|| after_host.strip_prefix('/'))?;
+
+    let clean = rest
+        .split(&['?', '#'][..])
+        .next()
+        .unwrap_or("")
+        .trim_matches('/');
+    let mut parts = clean.split('/').filter(|s| !s.is_empty());
+    let owner = parts.next()?;
+    let raw_repo = parts.next()?;
+    let repo = raw_repo
+        .strip_suffix(".git")
+        .or_else(|| raw_repo.strip_suffix(".GIT"))
+        .unwrap_or(raw_repo);
+
+    if is_valid_github_segment(owner) && is_valid_github_segment(repo) {
+        Some(format!("{owner}/{repo}"))
+    } else {
+        None
+    }
+}
+
+fn parse_git_config_for_github_repo(raw_config: &str) -> Option<String> {
+    let mut current_remote: Option<String> = None;
+    let mut origin_repo: Option<String> = None;
+    let mut fallback_repo: Option<String> = None;
+
+    for raw_line in raw_config.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            let inner = &line[1..line.len() - 1].trim();
+            if let Some(rest) = inner
+                .strip_prefix("remote ")
+                .or_else(|| inner.strip_prefix("REMOTE "))
+            {
+                let name = rest.trim().trim_matches('"');
+                current_remote = if name.is_empty() {
+                    None
+                } else {
+                    Some(name.to_string())
+                };
+            } else {
+                current_remote = None;
+            }
+            continue;
+        }
+
+        let Some(ref remote_name) = current_remote else {
+            continue;
+        };
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        if !k.trim().eq_ignore_ascii_case("url") {
+            continue;
+        }
+        if let Some(slug) = extract_github_slug_from_remote_url(v) {
+            if remote_name.eq_ignore_ascii_case("origin") {
+                origin_repo = Some(slug);
+                break;
+            }
+            if fallback_repo.is_none() {
+                fallback_repo = Some(slug);
+            }
+        }
+    }
+
+    origin_repo.or(fallback_repo)
+}
+
+fn read_small_text_safe(full_path: &Path) -> Option<String> {
+    let meta = fs::symlink_metadata(full_path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_GIT_META_BYTES {
+        return None;
+    }
+    fs::read_to_string(full_path).ok()
+}
+
+fn extract_git_info_from_dir(project_dir: &Path) -> (Option<String>, Option<String>) {
+    let git_entry = project_dir.join(".git");
+    let Ok(meta) = fs::symlink_metadata(&git_entry) else {
+        return (None, None);
+    };
+    if meta.file_type().is_symlink() {
+        return (None, None);
+    }
+
+    let git_dir = if meta.is_dir() {
+        git_entry
+    } else if meta.is_file() && meta.len() <= 1024 {
+        let Ok(pointer) = fs::read_to_string(&git_entry) else {
+            return (None, None);
+        };
+        let Some(rel) = pointer
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("gitdir:").map(|s| s.trim()))
+        else {
+            return (None, None);
+        };
+        let candidate = PathBuf::from(rel);
+        if candidate.is_absolute() {
+            candidate
+        } else {
+            project_dir.join(candidate)
+        }
+    } else {
+        return (None, None);
+    };
+
+    let git_remote_repo = read_small_text_safe(&git_dir.join("config"))
+        .and_then(|cfg| parse_git_config_for_github_repo(&cfg));
+
+    let git_branch = read_small_text_safe(&git_dir.join("HEAD")).and_then(|head| {
+        head.trim()
+            .strip_prefix("ref:")
+            .map(|r| r.trim())
+            .and_then(|r| r.strip_prefix("refs/heads/"))
+            .map(|b| b.trim().chars().take(80).collect::<String>())
+            .filter(|b| !b.is_empty())
+    });
+
+    (git_remote_repo, git_branch)
+}
+
 fn scan_single_project_dir(project_dir: &Path, folder_name: &str) -> ServerScannedProject {
     let mut files: Vec<RawScannedManifestFile> = Vec::new();
     let mut skipped_count: usize = 0;
@@ -144,6 +294,8 @@ fn scan_single_project_dir(project_dir: &Path, folder_name: &str) -> ServerScann
             resolved_path: project_dir.to_string_lossy().to_string(),
             files,
             skipped_count,
+            git_remote_repo: None,
+            git_branch: None,
         };
     };
 
@@ -220,11 +372,15 @@ fn scan_single_project_dir(project_dir: &Path, folder_name: &str) -> ServerScann
         }
     }
 
+    let (git_remote_repo, git_branch) = extract_git_info_from_dir(project_dir);
+
     ServerScannedProject {
         folder_name: folder_name.to_string(),
         resolved_path: project_dir.to_string_lossy().to_string(),
         files,
         skipped_count,
+        git_remote_repo,
+        git_branch,
     }
 }
 
@@ -387,8 +543,31 @@ pub fn scan_local_directory(
             .unwrap_or(&scanned.resolved_path)
             .to_string();
         total_skipped += scanned.skipped_count;
-        if !scanned.files.is_empty() {
+        if !scanned.files.is_empty() || scanned.git_remote_repo.is_some() {
             detected_projects.push(scanned);
+        }
+    }
+
+    if detected_projects.is_empty() {
+        let (root_remote, root_branch) = extract_git_info_from_dir(&resolved);
+        if root_remote.is_some() {
+            let single = ServerScannedProject {
+                folder_name: root_folder_name.clone(),
+                resolved_path: resolved_display.clone(),
+                files: vec![],
+                skipped_count: total_skipped,
+                git_remote_repo: root_remote,
+                git_branch: root_branch,
+            };
+            return Ok(ServerLocalScanPayload {
+                mode: "single".to_string(),
+                resolved_path: resolved_display,
+                root_folder_name,
+                duration_ms: started.elapsed().as_millis().max(1) as u64,
+                files: vec![],
+                skipped_count: total_skipped,
+                projects: vec![single],
+            });
         }
     }
 
@@ -482,5 +661,31 @@ mod tests {
         assert!(ok.files.iter().any(|f| f.path.ends_with(".env.local")));
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn extracts_sanitized_github_slug_from_git_config() {
+        let cfg = r#"
+[core]
+    repositoryformatversion = 0
+[remote "upstream"]
+    url = https://github.com/other/fork-base.git
+[remote "origin"]
+    url = https://ghp_secretToken123@github.com/monority/fullstack-skyllswap-react.git
+"#;
+        assert_eq!(
+            parse_git_config_for_github_repo(cfg).as_deref(),
+            Some("monority/fullstack-skyllswap-react")
+        );
+        assert_eq!(
+            extract_github_slug_from_remote_url("git@github.com:monority/lib-monority-react.git")
+                .as_deref(),
+            Some("monority/lib-monority-react")
+        );
+        assert_eq!(
+            extract_github_slug_from_remote_url("ssh://git@github.com/monority/monority-hub.git")
+                .as_deref(),
+            Some("monority/monority-hub")
+        );
     }
 }

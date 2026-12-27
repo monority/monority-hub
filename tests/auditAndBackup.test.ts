@@ -12,7 +12,15 @@ import {
   encryptVaultData,
   isEncryptedVaultPayload,
 } from '../src/lib/cryptoVault.ts';
+import { parseGitHubRepo } from '../src/lib/github.ts';
 import { createUniqueId } from '../src/lib/id.ts';
+import {
+  findDuplicateProjectPairs,
+  matchLocalProjectForGitHubRepo,
+  matchProjectForScan,
+  scanRawLocalFiles,
+} from '../src/lib/localScanner.ts';
+import type { RepoEntry } from '../src/types.ts';
 
 describe('src/lib/cryptoVault — Web Crypto encrypted backups', () => {
   it('round-trips JSON snapshots with AES-256-GCM and rejects wrong passwords', async () => {
@@ -103,5 +111,90 @@ describe('src/lib/id — collision-free UUID generation', () => {
       ids.add(id);
     }
     assert.equal(ids.size, 1000);
+  });
+});
+
+function makeRepo(overrides: Partial<RepoEntry>): RepoEntry {
+  return {
+    id: overrides.id ?? 'p-1',
+    slug: overrides.slug ?? 'sample',
+    name: overrides.name ?? 'Sample',
+    category: overrides.category ?? 'app',
+    repo: overrides.repo ?? '',
+    summary: '',
+    latestVersion: '—',
+    licenseSpdx: 'MIT',
+    licenseText: '',
+    docPath: 'README.md',
+    docMarkdown: '',
+    releases: [],
+    ...overrides,
+  };
+}
+
+describe('PC <-> GitHub linking & duplicate detection', () => {
+  it('parses HTTPS, SSH, git+https, and owner/repo GitHub identifiers', () => {
+    assert.equal(parseGitHubRepo('monority/monority-hub'), 'monority/monority-hub');
+    assert.equal(parseGitHubRepo('https://github.com/monority/monority-hub.git'), 'monority/monority-hub');
+    assert.equal(parseGitHubRepo('git@github.com:monority/lib-monority-react.git'), 'monority/lib-monority-react');
+    assert.equal(parseGitHubRepo('ssh://git@github.com/monority/ortium.git'), 'monority/ortium');
+    assert.equal(parseGitHubRepo('git+https://github.com/monority/gym-empire.git'), 'monority/gym-empire');
+  });
+
+  it('matches a local folder to a differently named Hub project using .git/config remote or package.json repository', () => {
+    const projects: RepoEntry[] = [
+      makeRepo({ id: 'skillswap', slug: 'skillswap', name: 'SkillSwap', repo: 'monority/fullstack-skyllswap-react' }),
+      makeRepo({ id: 'horloge', slug: 'horloge', name: 'HORLOGÉ', repo: 'monority/frontend-horloges-react' }),
+    ];
+
+    const viaGitRemote = scanRawLocalFiles(
+      [{ path: 'mon-projet-v2/package.json', content: JSON.stringify({ name: 'web-client', version: '1.1.0' }) }],
+      { rootFolderName: 'mon-projet-v2', gitRemoteRepo: 'monority/fullstack-skyllswap-react', gitBranch: 'main' }
+    );
+    assert.equal(viaGitRemote.detectedRepo, 'monority/fullstack-skyllswap-react');
+    assert.equal(matchProjectForScan(viaGitRemote, projects)?.id, 'skillswap');
+
+    const viaPkgRepo = scanRawLocalFiles(
+      [
+        {
+          path: 'watch-store/package.json',
+          content: JSON.stringify({
+            name: 'watch-store',
+            version: '2.0.0',
+            repository: { type: 'git', url: 'git+https://github.com/monority/frontend-horloges-react.git' },
+          }),
+        },
+      ],
+      { rootFolderName: 'watch-store' }
+    );
+    assert.equal(viaPkgRepo.detectedRepo, 'monority/frontend-horloges-react');
+    assert.equal(matchProjectForScan(viaPkgRepo, projects)?.id, 'horloge');
+  });
+
+  it('matches local-only projects when scanning GitHub and flags existing duplicate pairs', () => {
+    const localHorloge = makeRepo({
+      id: 'local-horloge',
+      slug: 'horloge',
+      name: 'horloge',
+      repo: '',
+      localPath: 'C:\\Users\\monority\\Desktop\\Dev\\projects\\horloge',
+      localScannedAt: '2026-12-27T00:00:00Z',
+    });
+    const ghHorloge = makeRepo({
+      id: 'gh-horloge',
+      slug: 'horloge',
+      name: 'HORLOGÉ',
+      repo: 'monority/frontend-horloges-react',
+    });
+
+    assert.equal(
+      matchLocalProjectForGitHubRepo('monority/frontend-horloges-react', [localHorloge])?.id,
+      'local-horloge'
+    );
+
+    const pairs = findDuplicateProjectPairs([localHorloge, ghHorloge]);
+    assert.equal(pairs.length, 1);
+    assert.equal(pairs[0].localProject.id, 'local-horloge');
+    assert.equal(pairs[0].githubProject.id, 'gh-horloge');
   });
 });

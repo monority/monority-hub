@@ -62,6 +62,8 @@ export interface ServerScannedProject {
   resolvedPath: string;
   files: RawScannedManifestFile[];
   skippedCount: number;
+  gitRemoteRepo?: string;
+  gitBranch?: string;
 }
 
 export interface ServerLocalScanPayload {
@@ -155,6 +157,114 @@ async function readManifestFileSafe(
   } catch {
     return null;
   }
+}
+
+const MAX_GIT_META_BYTES = 64 * 1024;
+const GITHUB_SLUG_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+/**
+ * Extracts a clean GitHub "owner/repo" slug from a git remote URL (HTTPS, SSH, git+https).
+ * Intentionally strips any embedded credentials/tokens before returning.
+ */
+export function extractGitHubSlugFromRemoteUrl(rawUrl: string): string | undefined {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return undefined;
+
+  // Match github.com[:/]owner/repo(.git)? while ignoring any userinfo@ prefix
+  const match = /github\.com[:/]([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?(?:[/?#].*)?$/i.exec(
+    trimmed
+  );
+  if (!match) return undefined;
+  const slug = match[1].replace(/\.git$/i, '');
+  return GITHUB_SLUG_RE.test(slug) ? slug : undefined;
+}
+
+/**
+ * Parses `.git/config` text locally and returns ONLY the sanitized GitHub "owner/repo" slug.
+ * Prefers `[remote "origin"]`, falls back to the first GitHub remote found.
+ */
+export function parseGitConfigForGitHubRepo(rawConfig: string): string | undefined {
+  const lines = rawConfig.replace(/\r\n/g, '\n').split('\n');
+  let currentRemote: string | null = null;
+  let originRepo: string | undefined;
+  let fallbackRepo: string | undefined;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#') || line.startsWith(';')) continue;
+
+    const sectionMatch = /^\[remote\s+"([^"]+)"\]$/i.exec(line);
+    if (sectionMatch) {
+      currentRemote = sectionMatch[1];
+      continue;
+    }
+    if (line.startsWith('[')) {
+      currentRemote = null;
+      continue;
+    }
+
+    if (!currentRemote) continue;
+    const urlMatch = /^url\s*=\s*(.+)$/i.exec(line);
+    if (!urlMatch) continue;
+
+    const slug = extractGitHubSlugFromRemoteUrl(urlMatch[1]);
+    if (!slug) continue;
+    if (currentRemote.toLowerCase() === 'origin') {
+      originRepo = slug;
+      break;
+    }
+    if (!fallbackRepo) fallbackRepo = slug;
+  }
+
+  return originRepo ?? fallbackRepo;
+}
+
+async function readSafeTextSmall(fullPath: string): Promise<string | null> {
+  try {
+    const st = await fs.lstat(fullPath);
+    if (st.isSymbolicLink() || !st.isFile() || st.size > MAX_GIT_META_BYTES) return null;
+    return await fs.readFile(fullPath, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+async function extractGitInfoFromDir(
+  projectDir: string
+): Promise<{ gitRemoteRepo?: string; gitBranch?: string }> {
+  const gitEntry = path.join(projectDir, '.git');
+  let gitDir = gitEntry;
+  try {
+    const st = await fs.lstat(gitEntry);
+    if (st.isSymbolicLink()) return {};
+    if (st.isFile() && st.size <= 1024) {
+      // Git worktree or submodule pointer: "gitdir: <path>"
+      const pointer = await fs.readFile(gitEntry, 'utf8');
+      const m = /^gitdir:\s*(.+)$/im.exec(pointer);
+      if (!m) return {};
+      gitDir = path.resolve(projectDir, m[1].trim());
+    } else if (!st.isDirectory()) {
+      return {};
+    }
+  } catch {
+    return {};
+  }
+
+  const [configText, headText] = await Promise.all([
+    readSafeTextSmall(path.join(gitDir, 'config')),
+    readSafeTextSmall(path.join(gitDir, 'HEAD')),
+  ]);
+
+  const gitRemoteRepo = configText ? parseGitConfigForGitHubRepo(configText) : undefined;
+  let gitBranch: string | undefined;
+  if (headText) {
+    const refMatch = /^ref:\s*refs\/heads\/(.+)$/im.exec(headText.trim());
+    if (refMatch) {
+      gitBranch = refMatch[1].trim().slice(0, 80);
+    }
+  }
+
+  return { gitRemoteRepo, gitBranch };
 }
 
 /**
@@ -262,9 +372,10 @@ async function scanSingleProjectDir(
     return resolved.filter((x): x is RawScannedManifestFile => x !== null);
   });
 
-  const [rootFiles, nestedGroups] = await Promise.all([
+  const [rootFiles, nestedGroups, gitInfo] = await Promise.all([
     Promise.all(readTasks),
     Promise.all(nestedTasks),
+    extractGitInfoFromDir(projectDir),
   ]);
 
   for (const f of rootFiles) {
@@ -281,6 +392,8 @@ async function scanSingleProjectDir(
     resolvedPath: projectDir,
     files,
     skippedCount,
+    gitRemoteRepo: gitInfo.gitRemoteRepo,
+    gitBranch: gitInfo.gitBranch,
   };
 }
 
@@ -373,8 +486,33 @@ export async function scanLocalDirectoryOnServer(
     candidateDirs.map((dir) => scanSingleProjectDir(path.join(resolvedPath, dir.name), dir.name))
   );
 
-  const detectedProjects = scannedChildren.filter((p) => p.files.length > 0);
+  const detectedProjects = scannedChildren.filter(
+    (p) => p.files.length > 0 || Boolean(p.gitRemoteRepo)
+  );
   const totalSkipped = scannedChildren.reduce((acc, p) => acc + p.skippedCount, 0);
+
+  if (detectedProjects.length === 0) {
+    const rootGit = await extractGitInfoFromDir(resolvedPath);
+    if (rootGit.gitRemoteRepo) {
+      const single: ServerScannedProject = {
+        folderName: rootFolderName,
+        resolvedPath,
+        files: [],
+        skippedCount: totalSkipped,
+        gitRemoteRepo: rootGit.gitRemoteRepo,
+        gitBranch: rootGit.gitBranch,
+      };
+      return {
+        mode: 'single',
+        resolvedPath,
+        rootFolderName,
+        durationMs: Math.max(1, Math.round(performance.now() - startedAt)),
+        files: [],
+        skippedCount: totalSkipped,
+        projects: [single],
+      };
+    }
+  }
 
   return {
     mode: 'workspace',

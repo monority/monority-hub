@@ -5,6 +5,7 @@ import {
   FileCode2,
   FolderOpen,
   FolderSearch,
+  GitBranch,
   KeyRound,
   Package,
   RotateCcw,
@@ -65,8 +66,8 @@ interface LocalScanModalProps {
   }) => Promise<void>;
 }
 
-// Fast, read-only Node one-liner (zero regex/$-escaping issues across PowerShell & cmd.exe)
-const WINDOWS_QUICK_SCAN_CMD = `node -e "const fs=require('fs'),p=require('path'),ok=n=>{const l=n.toLowerCase();return n==='package.json'||n==='Cargo.toml'||l==='.env'||l.startsWith('.env.')},read=d=>{const f=[];for(const e of fs.readdirSync(d,{withFileTypes:true}))if(e.isFile()&&ok(e.name))try{f.push({path:p.basename(d)+'/'+e.name,content:fs.readFileSync(p.join(d,e.name),'utf8')})}catch{}return f},root=process.cwd(),top=read(root),projs=top.length?[{folderName:p.basename(root),resolvedPath:root,files:top}]:fs.readdirSync(root,{withFileTypes:true}).filter(e=>e.isDirectory()&&!['node_modules','.git','target','dist','build'].includes(e.name)&&!e.name.startsWith('.')).map(e=>{const d=p.join(root,e.name);return{folderName:e.name,resolvedPath:d,files:read(d)}}).filter(x=>x.files.length);process.stdout.write(JSON.stringify({monorityScanV1:true,projects:projs}))" | clip`;
+// Fast, read-only Node one-liner (zero regex/$-escaping issues across PowerShell & cmd.exe; extracts sanitized GitHub remote without tokens)
+const WINDOWS_QUICK_SCAN_CMD = `node -e "const fs=require('fs'),p=require('path'),ok=n=>{const l=n.toLowerCase();return n==='package.json'||n==='Cargo.toml'||l==='.env'||l.startsWith('.env.')},git=d=>{try{const c=fs.readFileSync(p.join(d,'.git','config'),'utf8'),m=c.match(/github\\.com[:/]([A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+?)(?:\\.git)?(?:\\s|$)/i);return m?m[1].replace(/\\.git$/i,''):undefined}catch{return undefined}},read=d=>{const f=[];for(const e of fs.readdirSync(d,{withFileTypes:true}))if(e.isFile()&&ok(e.name))try{f.push({path:p.basename(d)+'/'+e.name,content:fs.readFileSync(p.join(d,e.name),'utf8')})}catch{}return f},root=process.cwd(),top=read(root),projs=top.length?[{folderName:p.basename(root),resolvedPath:root,gitRemoteRepo:git(root),files:top}]:fs.readdirSync(root,{withFileTypes:true}).filter(e=>e.isDirectory()&&!['node_modules','.git','target','dist','build'].includes(e.name)&&!e.name.startsWith('.')).map(e=>{const d=p.join(root,e.name);return{folderName:e.name,resolvedPath:d,gitRemoteRepo:git(d),files:read(d)}}).filter(x=>x.files.length||x.gitRemoteRepo);process.stdout.write(JSON.stringify({monorityScanV1:true,projects:projs}))" | clip`;
 
 function detectIsLocalMachine(): boolean {
   if (isTauriRuntime()) return true;
@@ -210,6 +211,8 @@ export function LocalScanModal({
                   resolvedPath: res.data.resolvedPath,
                   files: res.data.files,
                   skippedCount: res.data.skippedCount,
+                  gitRemoteRepo: undefined,
+                  gitBranch: undefined,
                 },
               ]
             : [];
@@ -220,16 +223,21 @@ export function LocalScanModal({
             rootFolderName: proj.folderName,
             scannedPath: proj.resolvedPath,
             skippedCount: proj.skippedCount,
+            gitRemoteRepo: proj.gitRemoteRepo,
+            gitBranch: proj.gitBranch,
           })
         )
         .filter(
           (r) =>
-            r.packageJsonFiles.length > 0 || r.cargoTomlFiles.length > 0 || r.envFiles.length > 0
+            r.packageJsonFiles.length > 0 ||
+            r.cargoTomlFiles.length > 0 ||
+            r.envFiles.length > 0 ||
+            Boolean(r.detectedRepo)
         );
 
       if (parsedList.length === 0) {
         setError(
-          `Aucun package.json, Cargo.toml ou .env* détecté dans ${res.data.resolvedPath}.`
+          `Aucun package.json, Cargo.toml, .env* ou dépôt Git détecté dans ${res.data.resolvedPath}.`
         );
         setPreviewItems([]);
         return;
@@ -505,6 +513,13 @@ export function LocalScanModal({
                           )}
                         </p>
                         <div className="mt-0.5 flex flex-wrap items-center gap-2.5 font-mono text-[11px] tabular-nums text-[var(--mr-text-tertiary)]">
+                          {item.result.detectedRepo && (
+                            <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                              <GitBranch className="h-3 w-3" />
+                              {item.result.detectedRepo}
+                              {item.result.gitBranch ? ` (${item.result.gitBranch})` : ''}
+                            </span>
+                          )}
                           <span className="inline-flex items-center gap-1">
                             <Package className="h-3 w-3" />
                             {item.result.dependencies.length} dép.

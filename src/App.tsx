@@ -649,6 +649,9 @@ export function App() {
                   onQuickScanWorkspace={() => void sync.handleQuickScanWorkspace()}
                   onOpenLocalScanner={handleOpenLocalScanner}
                   onSelectProject={handleSelectProjectAndOpen}
+                  onLinkProjectToGitHub={sync.handleLinkProjectToGitHub}
+                  onMergeProjects={ws.handleMergeProjects}
+                  onMergeDuplicatePairs={ws.handleMergeDuplicatePairs}
                 />
               )}
 

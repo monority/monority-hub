@@ -4,7 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { DATA_DIR } from '../server/config.ts';
-import { scanLocalDirectoryOnServer } from '../server/localScanner.ts';
+import {
+  extractGitHubSlugFromRemoteUrl,
+  parseGitConfigForGitHubRepo,
+  scanLocalDirectoryOnServer,
+} from '../server/localScanner.ts';
 
 describe('server/localScanner — confinement, symlinks & workspace detection', () => {
   let sandboxRoot = '';
@@ -32,14 +36,30 @@ describe('server/localScanner — confinement, symlinks & workspace detection', 
     );
     await fs.symlink(outsideFile, path.join(projA, '.env.prod'));
 
-    // Create a second project (Rust crate)
+    // Create a second project (Rust crate + .git/config with embedded token that must be stripped)
     const projB = path.join(sandboxRoot, 'beta-rust');
-    await fs.mkdir(projB, { recursive: true });
+    await fs.mkdir(path.join(projB, '.git'), { recursive: true });
     await fs.writeFile(
       path.join(projB, 'Cargo.toml'),
       '[package]\nname = "beta-rust"\nversion = "0.4.0"\n',
       'utf8'
     );
+    await fs.writeFile(
+      path.join(projB, '.git', 'config'),
+      '[remote "origin"]\n\turl = https://ghp_superSecret123@github.com/monority/beta-rust-app.git\n',
+      'utf8'
+    );
+    await fs.writeFile(path.join(projB, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8');
+
+    // Create a third Git-only project (no package.json / Cargo.toml, e.g. font repo)
+    const projC = path.join(sandboxRoot, 'monority-font');
+    await fs.mkdir(path.join(projC, '.git'), { recursive: true });
+    await fs.writeFile(
+      path.join(projC, '.git', 'config'),
+      '[remote "origin"]\n\turl = git@github.com:monority/monority-font.git\n',
+      'utf8'
+    );
+    await fs.writeFile(path.join(projC, '.git', 'HEAD'), 'ref: refs/heads/dev\n', 'utf8');
 
     process.env.HUB_LOCAL_SCAN_ROOT = sandboxRoot;
   });
@@ -91,10 +111,39 @@ describe('server/localScanner — confinement, symlinks & workspace detection', 
     assert.ok(!paths.some((p) => p.includes('node_modules')), 'node_modules must be skipped');
   });
 
-  it('scans a parent workspace directory and detects multiple projects in parallel', async () => {
+  it('scans a parent workspace directory and detects multiple projects including Git remotes and Git-only repos', async () => {
     const res = await scanLocalDirectoryOnServer(sandboxRoot);
     assert.equal(res.mode, 'workspace');
     const names = res.projects.map((p) => p.folderName).sort();
-    assert.deepEqual(names, ['alpha-app', 'beta-rust']);
+    assert.deepEqual(names, ['alpha-app', 'beta-rust', 'monority-font']);
+
+    const beta = res.projects.find((p) => p.folderName === 'beta-rust');
+    assert.equal(beta?.gitRemoteRepo, 'monority/beta-rust-app');
+    assert.equal(beta?.gitBranch, 'main');
+
+    const font = res.projects.find((p) => p.folderName === 'monority-font');
+    assert.equal(font?.gitRemoteRepo, 'monority/monority-font');
+    assert.equal(font?.gitBranch, 'dev');
+  });
+
+  it('extracts sanitized GitHub owner/repo slugs from HTTPS, SSH, and credentialed URLs', () => {
+    assert.equal(
+      extractGitHubSlugFromRemoteUrl('git@github.com:monority/lib-monority-react.git'),
+      'monority/lib-monority-react'
+    );
+    assert.equal(
+      extractGitHubSlugFromRemoteUrl('ssh://git@github.com/monority/monority-hub.git'),
+      'monority/monority-hub'
+    );
+    assert.equal(
+      extractGitHubSlugFromRemoteUrl('https://ghp_secret@github.com/monority/ortium.git'),
+      'monority/ortium'
+    );
+    assert.equal(
+      parseGitConfigForGitHubRepo(
+        '[remote "upstream"]\n url = https://github.com/other/base.git\n[remote "origin"]\n url = git@github.com:monority/skillswap.git\n'
+      ),
+      'monority/skillswap'
+    );
   });
 });

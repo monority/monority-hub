@@ -224,6 +224,7 @@ export interface RepoEntry {
   localPath?: string;
   localScannedAt?: string;
   localDepsCount?: number;
+  gitBranch?: string;
   installedVersion?: string;
   latestVersion: string;
   releaseUrl?: string;

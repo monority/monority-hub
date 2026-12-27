@@ -38,9 +38,17 @@ export function parseGitHubRepo(input: string): string | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
 
+  // Handle git@github.com:owner/repo.git, ssh://git@github.com/owner/repo.git,
+  // git+https://github.com/owner/repo.git, https://user@github.com/owner/repo, etc.
+  const ghUrlMatch =
+    /github\.com[:/]([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?(?:[/?#].*)?$/i.exec(trimmed);
+  if (ghUrlMatch) {
+    const slug = ghUrlMatch[1].replace(/\.git$/i, '');
+    return REPO_SLUG_REGEX.test(slug) ? slug : null;
+  }
+
   let candidate = trimmed
-    .replace(/^https?:\/\/(www\.)?github\.com\//i, '')
-    .replace(/^github\.com\//i, '')
+    .replace(/^github:/i, '')
     .replace(/\.git$/i, '')
     .replace(/^\/+|\/+$/g, '');
 
@@ -264,6 +272,7 @@ export async function fetchGitHubRepoBundle(repoInput: string): Promise<{ data?:
   ]);
 
   const latestStable = releases.find((r) => !r.prerelease) ?? releases[0];
+  const manifestVersion = latestStable?.tag ? undefined : await fetchManifestVersionFromGitHub(repoSlug);
   const rawSpdx =
     licenseRes.spdx ||
     (repoRes.data.license?.spdx_id && repoRes.data.license.spdx_id !== 'NOASSERTION'
@@ -280,7 +289,7 @@ export async function fetchGitHubRepoBundle(repoInput: string): Promise<{ data?:
       language: repoRes.data.language || undefined,
       topics: (repoRes.data.topics ?? []).slice(0, 5),
       defaultBranch: repoRes.data.default_branch,
-      latestVersion: latestStable?.tag || '0.1.0',
+      latestVersion: latestStable?.tag || manifestVersion || '—',
       releases,
       readmeMarkdown: readmeRes.markdown,
       licenseSpdx: rawSpdx,
@@ -300,6 +309,34 @@ export async function fetchGitHubFileText(
   if (res.error) return { error: res.error };
   if (!res.data?.content) return { error: `Fichier ${cleanPath} introuvable.` };
   return { text: decodeBase64Utf8(res.data.content) };
+}
+
+async function fetchManifestVersionFromGitHub(repoSlug: string): Promise<string | undefined> {
+  const pkgRes = await fetchGitHubFileText(repoSlug, 'package.json');
+  if (pkgRes.text) {
+    try {
+      const parsed = JSON.parse(pkgRes.text) as { version?: unknown };
+      if (typeof parsed.version === 'string' && parsed.version.trim() && parsed.version.trim() !== '0.0.0') {
+        const clean = parsed.version.trim();
+        return clean.startsWith('v') ? clean : `v${clean}`;
+      }
+    } catch {
+      // ignore invalid package.json
+    }
+  }
+
+  for (const cargoPath of ['Cargo.toml', 'src-tauri/Cargo.toml']) {
+    const cargoRes = await fetchGitHubFileText(repoSlug, cargoPath);
+    if (cargoRes.text) {
+      const match = /\[package\][\s\S]*?^version\s*=\s*"([^"]+)"/m.exec(cargoRes.text);
+      if (match && match[1].trim() && match[1].trim() !== '0.0.0') {
+        const clean = match[1].trim();
+        return clean.startsWith('v') ? clean : `v${clean}`;
+      }
+    }
+  }
+
+  return undefined;
 }
 
 export async function pullGitHubUpdates(
@@ -323,6 +360,12 @@ export async function pullGitHubUpdates(
 
   const releases = await fetchReleasesOrTags(releaseTarget);
   const latestStable = releases.find((r) => !r.prerelease) ?? releases[0];
+  let resolvedVersion: string | undefined = latestStable?.tag;
+
+  // Fallback for repos without GitHub Releases/Tags: inspect remote package.json or Cargo.toml
+  if (!resolvedVersion && repoRes.data) {
+    resolvedVersion = await fetchManifestVersionFromGitHub(repoSlug);
+  }
 
   let readmeMarkdown: string | undefined;
   let licenseSpdx: string | undefined;
@@ -345,7 +388,7 @@ export async function pullGitHubUpdates(
       repoSlug: activeRepo.full_name,
       stars: activeRepo.stargazers_count,
       defaultBranch: activeRepo.default_branch,
-      latestVersion: latestStable?.tag,
+      latestVersion: resolvedVersion,
       pushedAt: activeRepo.pushed_at,
       releases,
       readmeMarkdown,
