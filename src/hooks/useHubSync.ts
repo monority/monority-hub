@@ -362,7 +362,7 @@ export function useHubSync({
         category: result.cargoTomlFiles.length > 0 ? 'app' : 'tool',
         repo: '',
         summary: `Projet local importé depuis ${result.rootFolderName}.`,
-        localPath: result.rootFolderName,
+        localPath: result.scannedPath || result.rootFolderName,
         localScannedAt: now,
         localDepsCount: result.dependencies.length,
         installedVersion: result.detectedVersion ? `v${result.detectedVersion}` : undefined,
@@ -394,7 +394,7 @@ export function useHubSync({
           ? {
               ...p,
               localScannedAt: now,
-              localPath: result.rootFolderName || p.localPath,
+              localPath: result.scannedPath || result.rootFolderName || p.localPath,
               localDepsCount: importDeps ? finalDeps.length : p.localDepsCount,
               installedVersion: result.detectedVersion
                 ? `v${result.detectedVersion}`

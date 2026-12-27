@@ -29,6 +29,7 @@ export interface ScannedEnvFile {
 
 export interface LocalScanResult {
   rootFolderName: string;
+  scannedPath?: string;
   detectedName?: string;
   detectedVersion?: string;
   packageJsonFiles: string[];
@@ -219,6 +220,128 @@ export async function scanLocalFiles(files: Array<{ file: File; path: string }>)
   };
 }
 
+export function scanRawLocalFiles(
+  files: Array<{ path: string; content: string }>,
+  meta?: { rootFolderName?: string; scannedPath?: string; skippedCount?: number }
+): LocalScanResult {
+  let rootFolderName = meta?.rootFolderName || '';
+  let detectedName: string | undefined;
+  let detectedVersion: string | undefined;
+  const packageJsonFiles: string[] = [];
+  const cargoTomlFiles: string[] = [];
+  const envFiles: ScannedEnvFile[] = [];
+  const depMap = new Map<string, DependencyCheck>();
+  let skippedCount = meta?.skippedCount ?? 0;
+
+  for (const item of files) {
+    const cleanPath = item.path.replace(/\\/g, '/').replace(/^\/+/, '');
+    const segments = cleanPath.split('/').filter(Boolean);
+    if (!rootFolderName && segments.length > 1) {
+      rootFolderName = segments[0];
+    }
+
+    const fileName = segments[segments.length - 1] || cleanPath;
+    const envInfo = detectEnvFileInfo(fileName);
+    const isPkgJson = fileName === 'package.json';
+    const isCargo = fileName === 'Cargo.toml';
+
+    if ((!isPkgJson && !isCargo && !envInfo) || shouldIgnorePath(cleanPath)) {
+      skippedCount += 1;
+      continue;
+    }
+
+    if (isPkgJson) {
+      packageJsonFiles.push(cleanPath);
+      const parsed = parsePackageJsonDeps(item.content);
+      if (!parsed.error) {
+        if (!detectedName && parsed.name && segments.length <= 2) detectedName = parsed.name;
+        if (!detectedVersion && parsed.version && segments.length <= 2) detectedVersion = parsed.version;
+        for (const dep of parsed.deps) {
+          const key = `npm:${dep.name}`;
+          if (!depMap.has(key)) depMap.set(key, { ...dep, ecosystem: 'npm' });
+        }
+      }
+    } else if (isCargo) {
+      cargoTomlFiles.push(cleanPath);
+      const parsed = parseCargoTomlDeps(item.content);
+      if (!detectedName && parsed.name) detectedName = parsed.name;
+      if (!detectedVersion && parsed.version) detectedVersion = parsed.version;
+      for (const dep of parsed.deps) {
+        const key = `crates.io:${dep.name}`;
+        if (!depMap.has(key)) depMap.set(key, dep);
+      }
+    } else if (envInfo) {
+      const vars = parseEnvFileContent(item.content);
+      if (vars.length > 0) {
+        envFiles.push({
+          path: cleanPath,
+          scope: envInfo.scope,
+          isTemplate: envInfo.isTemplate,
+          vars,
+        });
+      }
+    }
+  }
+
+  return {
+    rootFolderName: rootFolderName || detectedName || 'Projet local',
+    scannedPath: meta?.scannedPath,
+    detectedName,
+    detectedVersion,
+    packageJsonFiles,
+    cargoTomlFiles,
+    dependencies: Array.from(depMap.values()),
+    envFiles,
+    skippedCount,
+  };
+}
+
+export interface DirectoryHandleLike {
+  kind: 'directory';
+  name: string;
+  values: () => AsyncIterable<
+    | DirectoryHandleLike
+    | {
+        kind: 'file';
+        name: string;
+        getFile: () => Promise<File>;
+      }
+  >;
+}
+
+export async function collectFromDirectoryHandle(
+  dirHandle: DirectoryHandleLike,
+  prefix = dirHandle.name,
+  depth = 0
+): Promise<Array<{ file: File; path: string }>> {
+  if (depth > 4) return [];
+  const results: Array<{ file: File; path: string }> = [];
+
+  for await (const handle of dirHandle.values()) {
+    if (handle.kind === 'directory') {
+      if (IGNORED_SEGMENTS.has(handle.name)) continue;
+      const nested = await collectFromDirectoryHandle(handle, `${prefix}/${handle.name}`, depth + 1);
+      results.push(...nested);
+    } else if (handle.kind === 'file') {
+      const isCandidate =
+        handle.name === 'package.json' ||
+        handle.name === 'Cargo.toml' ||
+        Boolean(detectEnvFileInfo(handle.name));
+      if (!isCandidate) continue;
+      try {
+        const file = await handle.getFile();
+        if (file.size <= MAX_FILE_BYTES) {
+          results.push({ file, path: `${prefix}/${handle.name}` });
+        }
+      } catch {
+        // skip unreadable file
+      }
+    }
+  }
+
+  return results;
+}
+
 interface WebKitEntryLike {
   isFile: boolean;
   isDirectory: boolean;
@@ -280,23 +403,30 @@ async function readEntryRecursively(
 export async function collectDroppedFiles(
   dataTransfer: DataTransfer
 ): Promise<Array<{ file: File; path: string }>> {
+  // Capture both synchronously before any await (DataTransfer clears after drop tick)
+  const fallbackFiles = Array.from(dataTransfer.files ?? []).map((file) => ({
+    file,
+    path: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name,
+  }));
+
   const items = Array.from(dataTransfer.items ?? []);
   const entries: WebKitEntryLike[] = [];
   for (const item of items) {
     const fn = (item as unknown as { webkitGetAsEntry?: () => unknown }).webkitGetAsEntry;
     if (typeof fn === 'function') {
-      const raw = fn.call(item) as WebKitEntryLike | null;
-      if (raw) entries.push(raw);
+      try {
+        const raw = fn.call(item) as WebKitEntryLike | null;
+        if (raw) entries.push(raw);
+      } catch {
+        // ignore unsupported entry API
+      }
     }
   }
 
   if (entries.length > 0) {
-    const collected = await Promise.all(entries.map((entry) => readEntryRecursively(entry)));
-    return collected.flat();
+    const collected = (await Promise.all(entries.map((entry) => readEntryRecursively(entry)))).flat();
+    if (collected.length > 0) return collected;
   }
 
-  return Array.from(dataTransfer.files ?? []).map((file) => ({
-    file,
-    path: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name,
-  }));
+  return fallbackFiles;
 }

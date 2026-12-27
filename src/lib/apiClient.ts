@@ -135,3 +135,17 @@ export async function runHttpTestServer(payload: {
     body: JSON.stringify(payload),
   });
 }
+
+export interface ServerLocalScanResponse {
+  resolvedPath: string;
+  rootFolderName: string;
+  files: Array<{ path: string; content: string }>;
+  skippedCount: number;
+}
+
+export async function scanLocalFolderServer(folderPath: string) {
+  return apiFetch<ServerLocalScanResponse>('/api/local/scan', {
+    method: 'POST',
+    body: JSON.stringify({ path: folderPath }),
+  });
+}

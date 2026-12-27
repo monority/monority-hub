@@ -15,6 +15,7 @@ import {
 } from './auth.ts';
 import { getEnvMasterPassword, IS_PROD } from './config.ts';
 import { runFullDomainScan } from './domainScanner.ts';
+import { scanLocalDirectoryOnServer } from './localScanner.ts';
 import { readLimitedText, safeFetchWithRedirects } from './networkGuard.ts';
 import { getOrCreateVaultSalt, readDiskStore, writeDiskStore } from './store.ts';
 import { decryptStateEnvSecrets, encryptStateEnvSecrets } from './vaultCrypto.ts';
@@ -303,6 +304,19 @@ export function registerApiRoutes(app: Express): void {
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'Échec de la requête HTTP.',
+      });
+    }
+  });
+
+  // Fast Local Project Folder Scanner (allowlisted manifests & .env* only, skips node_modules/.git/target)
+  app.post('/api/local/scan', requireAuth, async (req, res) => {
+    const folderPath = typeof req.body?.path === 'string' ? req.body.path : '';
+    try {
+      const payload = await scanLocalDirectoryOnServer(folderPath);
+      res.json(payload);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Impossible de scanner ce dossier local.',
       });
     }
   });
