@@ -1,30 +1,34 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import {
+  Bell,
   FolderGit2,
   Gamepad2,
+  GitCompareArrows,
   Github,
+  Globe,
   KeyRound,
   LayoutDashboard,
   Lock,
   LogOut,
   Menu,
+  PackageCheck,
   Pin,
   RefreshCw,
+  Rocket,
   RotateCcw,
   Search,
-  Server,
+  ShieldAlert,
+  Terminal,
   Wrench,
   X,
 } from 'lucide-react';
 import { Badge, type BadgeTone } from '@monority/ui/badge';
-import { Button } from '@monority/ui/button';
 import { Callout } from '@monority/ui/callout';
 import { IconButton } from '@monority/ui/icon-button';
 import { Kbd } from '@monority/ui/kbd';
 import { LogoMark } from '@monority/ui/logo-mark';
 import { Spinner } from '@monority/ui/spinner';
 import { StatusDot } from '@monority/ui/status-dot';
-import { Tabs } from '@monority/ui/tabs';
 import { Tooltip } from '@monority/ui/tooltip';
 import { AuthGate } from './components/AuthGate';
 import { CommandPalette } from './components/CommandPalette';
@@ -35,7 +39,8 @@ import { VaultBackupModal } from './components/VaultBackupModal';
 import { useHubSync } from './hooks/useHubSync';
 import { useHubWorkspace } from './hooks/useHubWorkspace';
 import { isTauriRuntime } from './lib/apiClient';
-import type { ActiveSection, PrimaryWorkspace } from './types';
+import { HUB_BUILD_LABEL } from './lib/buildInfo';
+import type { ActiveSection } from './types';
 
 // Lazy-loaded workspaces for lean initial bundle
 const OverviewView = lazy(() =>
@@ -75,60 +80,33 @@ const HubRepoView = lazy(() =>
   import('./components/HubRepoView').then((m) => ({ default: m.HubRepoView }))
 );
 
-function sectionToWorkspace(section: ActiveSection): PrimaryWorkspace {
-  switch (section) {
-    case 'overview':
-      return 'overview';
-    case 'projects':
-    case 'pc-sync':
-    case 'dependencies':
-    case 'releases':
-      return 'projects';
-    case 'env':
-      return 'env';
-    case 'services':
-      return 'services';
-    case 'mods':
-      return 'mods';
-    case 'runbooks':
-    case 'tools':
-    case 'watchlist':
-    case 'github-hub':
-      return 'tools';
-  }
+interface NavEntry {
+  section: ActiveSection;
+  label: string;
+  icon: typeof LayoutDashboard;
+  count?: number;
+  tone?: BadgeTone;
 }
 
-const WORKSPACE_DEFAULT_SECTION: Record<PrimaryWorkspace, ActiveSection> = {
-  overview: 'overview',
-  projects: 'projects',
-  env: 'env',
-  services: 'services',
-  mods: 'mods',
-  tools: 'runbooks',
-};
+interface NavGroup {
+  id: string;
+  label: string;
+  items: NavEntry[];
+}
 
-const WORKSPACE_LABELS: Record<PrimaryWorkspace, string> = {
-  overview: 'Check-up',
-  projects: 'Projets',
-  env: 'Coffre .env',
-  services: 'Services & Domaines',
-  mods: 'Mods & Modpacks',
-  tools: 'Outils & Export',
-};
-
-const SECTION_BREADCRUMBS: Record<ActiveSection, string> = {
-  overview: 'Check-up du matin',
-  projects: 'Mes projets',
-  'pc-sync': 'PC vs GitHub',
-  dependencies: 'Dépendances & CVE',
-  releases: 'Releases (Kanban)',
-  env: 'Variables & Diff',
-  services: 'Services, Domaines & Uptime',
-  mods: 'Mods & Modpacks',
-  runbooks: 'Runbooks',
-  tools: 'Outils Ops',
-  watchlist: 'Veille & Rappels',
-  'github-hub': 'Export Hub GitHub',
+const SECTION_META: Record<ActiveSection, { title: string; group: string }> = {
+  overview: { title: 'Tableau de bord', group: 'Pilotage' },
+  projects: { title: 'Mes projets', group: 'Pilotage' },
+  'pc-sync': { title: 'PC vs GitHub', group: 'Pilotage' },
+  releases: { title: 'Releases', group: 'Pilotage' },
+  dependencies: { title: 'Dépendances & CVE', group: 'Sécurité & Infra' },
+  env: { title: 'Coffre .env', group: 'Sécurité & Infra' },
+  services: { title: 'Services & Domaines', group: 'Sécurité & Infra' },
+  mods: { title: 'Mods & Modpacks', group: 'Boîte à outils' },
+  runbooks: { title: 'Runbooks', group: 'Boîte à outils' },
+  tools: { title: 'Outils Ops', group: 'Boîte à outils' },
+  watchlist: { title: 'Veille & Rappels', group: 'Boîte à outils' },
+  'github-hub': { title: 'Export Hub GitHub', group: 'Boîte à outils' },
 };
 
 function ViewFallback() {
@@ -161,8 +139,6 @@ export function App() {
   const [vaultModalInitialTab, setVaultModalInitialTab] = useState<'export' | 'import'>('export');
   const [vaultModalMigration, setVaultModalMigration] = useState(false);
   const [githubModalOpen, setGithubModalOpen] = useState(false);
-
-  const activeWorkspace = sectionToWorkspace(activeSection);
 
   // Global Ctrl+K / Cmd+K shortcut
   useEffect(() => {
@@ -204,82 +180,119 @@ export function App() {
     setVaultModalOpen(true);
   };
 
-  const projectBadgeCount =
-    ws.navCounts.vulnCount > 0
-      ? ws.navCounts.vulnCount
-      : ws.navCounts.pcDriftCount > 0
-        ? ws.navCounts.pcDriftCount
-        : ws.projects.length;
-
-  const projectBadgeTone: BadgeTone =
-    ws.navCounts.vulnCount > 0
-      ? 'danger'
-      : ws.navCounts.pcDriftCount > 0 || ws.navCounts.projectsAlertCount > 0
-        ? 'warning'
-        : 'neutral';
-
-  const navItems: Array<{
-    workspace: PrimaryWorkspace;
-    label: string;
-    icon: typeof LayoutDashboard;
-    count?: number;
-    tone?: BadgeTone;
-  }> = [
+  // Direct 1-click navigation organized into 3 clean thematic groups (zero hidden sub-tabs)
+  const navGroups: NavGroup[] = [
     {
-      workspace: 'overview',
-      label: 'Check-up',
-      icon: LayoutDashboard,
+      id: 'pilotage',
+      label: 'Pilotage',
+      items: [
+        {
+          section: 'overview',
+          label: 'Tableau de bord',
+          icon: LayoutDashboard,
+        },
+        {
+          section: 'projects',
+          label: 'Mes projets',
+          icon: FolderGit2,
+          count: ws.projects.length,
+          tone: ws.navCounts.projectsAlertCount > 0 ? 'warning' : 'neutral',
+        },
+        {
+          section: 'pc-sync',
+          label: 'PC vs GitHub',
+          icon: GitCompareArrows,
+          count: ws.navCounts.pcDriftCount,
+          tone: ws.navCounts.pcDriftCount > 0 ? 'warning' : 'neutral',
+        },
+        {
+          section: 'releases',
+          label: 'Releases',
+          icon: Rocket,
+          count: ws.navCounts.activeReleasesCount,
+          tone: 'neutral',
+        },
+      ],
     },
     {
-      workspace: 'projects',
-      label: 'Projets',
-      icon: FolderGit2,
-      count: projectBadgeCount,
-      tone: projectBadgeTone,
+      id: 'infra',
+      label: 'Sécurité & Infra',
+      items: [
+        {
+          section: 'dependencies',
+          label: 'Dépendances & CVE',
+          icon: ShieldAlert,
+          count: ws.navCounts.vulnCount,
+          tone: ws.navCounts.vulnCount > 0 ? 'danger' : 'neutral',
+        },
+        {
+          section: 'env',
+          label: 'Coffre .env',
+          icon: KeyRound,
+          count: ws.navCounts.missingEnvCount,
+          tone: ws.navCounts.missingEnvCount > 0 ? 'danger' : 'neutral',
+        },
+        {
+          section: 'services',
+          label: 'Services & Domaines',
+          icon: Globe,
+          count: ws.services.length,
+          tone: ws.navCounts.portConflictCount > 0 ? 'danger' : 'neutral',
+        },
+      ],
     },
     {
-      workspace: 'env',
-      label: 'Coffre .env',
-      icon: KeyRound,
-      count: ws.navCounts.missingEnvCount,
-      tone: ws.navCounts.missingEnvCount > 0 ? 'danger' : 'neutral',
-    },
-    {
-      workspace: 'services',
-      label: 'Services & Domaines',
-      icon: Server,
-      count: ws.services.length,
-      tone: ws.navCounts.portConflictCount > 0 ? 'danger' : 'neutral',
-    },
-    {
-      workspace: 'mods',
-      label: 'Mods & Modpacks',
-      icon: Gamepad2,
-      count: ws.mods.length,
-      tone: ws.navCounts.modsUpdateCount > 0 ? 'warning' : 'neutral',
-    },
-    {
-      workspace: 'tools',
-      label: 'Outils & Export',
-      icon: Wrench,
-      count: ws.navCounts.openWatchCount,
-      tone: 'neutral',
+      id: 'toolbox',
+      label: 'Boîte à outils',
+      items: [
+        {
+          section: 'mods',
+          label: 'Mods & Modpacks',
+          icon: Gamepad2,
+          count: ws.mods.length,
+          tone: ws.navCounts.modsUpdateCount > 0 ? 'warning' : 'neutral',
+        },
+        {
+          section: 'runbooks',
+          label: 'Runbooks',
+          icon: Terminal,
+          count: ws.runbooks.length,
+          tone: 'neutral',
+        },
+        {
+          section: 'tools',
+          label: 'Outils Ops',
+          icon: Wrench,
+        },
+        {
+          section: 'watchlist',
+          label: 'Veille & Rappels',
+          icon: Bell,
+          count: ws.navCounts.openWatchCount,
+          tone: 'neutral',
+        },
+        {
+          section: 'github-hub',
+          label: 'Export Hub GitHub',
+          icon: PackageCheck,
+        },
+      ],
     },
   ];
 
   const renderSidebarNav = () => (
     <div className="flex h-full flex-col bg-[var(--mr-bg-surface)]">
-      {/* Brand Lockup */}
+      {/* Brand Header */}
       <div className="flex h-14 items-center justify-between border-b border-[var(--mr-border-subtle)] px-4">
         <button
           type="button"
           onClick={() => handleNavigate('overview')}
-          className="flex items-center gap-2.5 text-left transition-opacity hover:opacity-85"
+          className="flex min-w-0 items-center gap-2.5 text-left transition-opacity hover:opacity-85"
         >
-          <span className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)] text-[var(--mr-text-primary)]">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)] text-[var(--mr-text-primary)]">
             <LogoMark variant="current" size={16} label="Monority" />
           </span>
-          <span className="font-display text-sm font-bold tracking-tight text-[var(--mr-text-primary)]">
+          <span className="truncate font-display text-sm font-bold tracking-tight text-[var(--mr-text-primary)]">
             Monority Hub
           </span>
         </button>
@@ -294,93 +307,107 @@ export function App() {
         </IconButton>
       </div>
 
-      {/* Main Navigation */}
-      <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-4">
-        <div className="space-y-0.5">
-          <p className="px-2.5 pb-1.5 text-[11px] font-medium text-[var(--mr-text-tertiary)]">
-            Navigation
-          </p>
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeWorkspace === item.workspace;
-            const isAlert = item.tone === 'danger' || item.tone === 'warning';
-            return (
-              <button
-                key={item.workspace}
-                type="button"
-                onClick={() => handleNavigate(WORKSPACE_DEFAULT_SECTION[item.workspace])}
-                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition-colors ${
-                  active
-                    ? 'bg-[var(--mr-bg-sunken)] font-semibold text-[var(--mr-text-primary)]'
-                    : 'font-medium text-[var(--mr-text-secondary)] hover:bg-[var(--mr-bg-sunken)]/60 hover:text-[var(--mr-text-primary)]'
-                }`}
-              >
-                <span className="flex min-w-0 items-center gap-2.5">
-                  <Icon
-                    className={`h-4 w-4 shrink-0 ${
-                      active ? 'text-[var(--mr-accent-solid)]' : 'text-[var(--mr-text-tertiary)]'
-                    }`}
-                  />
-                  <span className="truncate">{item.label}</span>
-                </span>
-                {typeof item.count === 'number' && item.count > 0 && (
-                  isAlert ? (
-                    <Badge size="sm" variant="subtle" tone={item.tone} className="font-mono tabular-nums">
-                      {item.count}
-                    </Badge>
-                  ) : (
-                    <span className="shrink-0 font-mono text-xs tabular-nums text-[var(--mr-text-tertiary)]">
-                      {item.count}
-                    </span>
-                  )
-                )}
-              </button>
-            );
-          })}
-        </div>
+      {/* Direct 1-Click Navigation Rail */}
+      <nav className="flex-1 space-y-5 overflow-y-auto px-2.5 py-3.5">
+        {navGroups.map((group) => (
+          <div key={group.id} className="space-y-0.5">
+            <p className="px-2.5 pb-1 text-[10px] font-semibold tracking-wider text-[var(--mr-text-tertiary)] uppercase">
+              {group.label}
+            </p>
+            {group.items.map((item) => {
+              const Icon = item.icon;
+              const active = activeSection === item.section;
+              const isAlert = item.tone === 'danger' || item.tone === 'warning';
+              return (
+                <button
+                  key={item.section}
+                  type="button"
+                  onClick={() => handleNavigate(item.section)}
+                  aria-current={active ? 'page' : undefined}
+                  className={`group relative flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors ${
+                    active
+                      ? 'bg-[var(--mr-bg-sunken)] font-semibold text-[var(--mr-text-primary)]'
+                      : 'font-medium text-[var(--mr-text-secondary)] hover:bg-[var(--mr-bg-sunken)]/60 hover:text-[var(--mr-text-primary)]'
+                  }`}
+                >
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-1.5 bottom-1.5 left-0 w-[3px] rounded-r-full bg-[var(--mr-accent-solid)]"
+                    />
+                  )}
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <Icon
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        active
+                          ? 'text-[var(--mr-accent-solid)]'
+                          : 'text-[var(--mr-text-tertiary)] group-hover:text-[var(--mr-text-secondary)]'
+                      }`}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {typeof item.count === 'number' &&
+                    item.count > 0 &&
+                    (isAlert ? (
+                      <Badge
+                        size="sm"
+                        variant="subtle"
+                        tone={item.tone}
+                        className="font-mono tabular-nums"
+                      >
+                        {item.count}
+                      </Badge>
+                    ) : (
+                      <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--mr-text-tertiary)]">
+                        {item.count}
+                      </span>
+                    ))}
+                </button>
+              );
+            })}
+          </div>
+        ))}
 
         {/* Pinned favorites */}
         {ws.pinnedProjects.length > 0 && (
-          <div>
-            <p className="px-2.5 pb-1.5 text-[11px] font-medium text-[var(--mr-text-tertiary)]">
+          <div className="space-y-0.5 pt-1">
+            <p className="px-2.5 pb-1 text-[10px] font-semibold tracking-wider text-[var(--mr-text-tertiary)] uppercase">
               Épinglés
             </p>
-            <div className="space-y-0.5">
-              {ws.pinnedProjects.map((p) => {
-                const isSelected = activeSection === 'projects' && ws.selectedProjectId === p.id;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => handleSelectProjectAndOpen(p.id)}
-                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
-                      isSelected
-                        ? 'bg-[var(--mr-bg-sunken)] font-medium text-[var(--mr-text-primary)]'
-                        : 'text-[var(--mr-text-secondary)] hover:bg-[var(--mr-bg-sunken)]/60 hover:text-[var(--mr-text-primary)]'
-                    }`}
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <Pin className="h-3 w-3 shrink-0 text-[var(--mr-accent-solid)]" />
-                      <span className="truncate">{p.name}</span>
-                    </span>
-                    <span className="font-mono text-[11px] tabular-nums text-[var(--mr-text-tertiary)]">
-                      {p.latestVersion || '—'}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+            {ws.pinnedProjects.map((p) => {
+              const isSelected = activeSection === 'projects' && ws.selectedProjectId === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => handleSelectProjectAndOpen(p.id)}
+                  className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
+                    isSelected
+                      ? 'bg-[var(--mr-bg-sunken)] font-medium text-[var(--mr-text-primary)]'
+                      : 'text-[var(--mr-text-secondary)] hover:bg-[var(--mr-bg-sunken)]/60 hover:text-[var(--mr-text-primary)]'
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Pin className="h-3 w-3 shrink-0 text-[var(--mr-accent-solid)]" />
+                    <span className="truncate">{p.name}</span>
+                  </span>
+                  <span className="font-mono text-[11px] tabular-nums text-[var(--mr-text-tertiary)]">
+                    {p.latestVersion || '—'}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         )}
       </nav>
 
-      {/* Sidebar Footer: GitHub Connection Status + Reset */}
-      <div className="border-t border-[var(--mr-border-subtle)] px-3 py-2.5">
-        <div className="flex items-center justify-between gap-1.5">
+      {/* Sidebar Footer: GitHub Connection + Visible Build Stamp */}
+      <div className="border-t border-[var(--mr-border-subtle)]">
+        <div className="flex items-center justify-between gap-1.5 px-2.5 py-2">
           <button
             type="button"
             onClick={() => setGithubModalOpen(true)}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--mr-bg-sunken)]"
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--mr-bg-sunken)]"
             title="Configurer l’accès GitHub privé et voir le quota API"
           >
             <Github className="h-3.5 w-3.5 shrink-0 text-[var(--mr-text-secondary)]" />
@@ -414,6 +441,15 @@ export function App() {
             </IconButton>
           </Tooltip>
         </div>
+
+        <div className="flex items-center justify-between border-t border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)]/50 px-3.5 py-1.5">
+          <span className="text-[10px] font-medium tracking-wide text-[var(--mr-text-tertiary)] uppercase">
+            Build
+          </span>
+          <span className="font-mono text-[11px] font-medium tabular-nums text-[var(--mr-text-secondary)]">
+            {HUB_BUILD_LABEL}
+          </span>
+        </div>
       </div>
     </div>
   );
@@ -438,6 +474,8 @@ export function App() {
     );
   }
 
+  const currentMeta = SECTION_META[activeSection];
+
   return (
     <div className="min-h-screen bg-[var(--mr-bg-canvas)] text-[var(--mr-text-primary)]">
       {/* Mobile drawer overlay */}
@@ -452,14 +490,14 @@ export function App() {
 
       <div className="flex min-h-screen">
         {/* Desktop fixed sidebar */}
-        <aside className="hidden w-60 shrink-0 border-r border-[var(--mr-border-subtle)] bg-[var(--mr-bg-surface)] lg:sticky lg:top-0 lg:block lg:h-screen">
+        <aside className="hidden w-64 shrink-0 border-r border-[var(--mr-border-subtle)] bg-[var(--mr-bg-surface)] lg:sticky lg:top-0 lg:block lg:h-screen">
           {renderSidebarNav()}
         </aside>
 
         {/* Main workspace */}
         <div className="flex min-w-0 flex-1 flex-col">
-          {/* Clean sticky top bar */}
-          <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-[var(--mr-border-subtle)] bg-[var(--mr-bg-surface)] px-4 sm:px-8">
+          {/* Streamlined command-first sticky top bar */}
+          <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-[var(--mr-border-subtle)] bg-[var(--mr-bg-surface)] px-4 sm:px-7">
             <div className="flex min-w-0 items-center gap-2.5">
               <IconButton
                 label="Ouvrir le menu"
@@ -470,29 +508,30 @@ export function App() {
               >
                 <Menu className="h-4 w-4" />
               </IconButton>
-              <div className="flex min-w-0 items-center gap-1.5 text-sm">
-                <span className="hidden text-[var(--mr-text-tertiary)] sm:inline">
-                  {WORKSPACE_LABELS[activeWorkspace]}
+              <div className="flex min-w-0 items-baseline gap-2">
+                <span className="truncate text-sm font-semibold text-[var(--mr-text-primary)]">
+                  {currentMeta.title}
                 </span>
-                <span className="hidden text-[var(--mr-text-tertiary)] sm:inline">/</span>
-                <span className="truncate font-medium text-[var(--mr-text-primary)]">
-                  {SECTION_BREADCRUMBS[activeSection]}
+                <span className="hidden text-xs text-[var(--mr-text-tertiary)] md:inline">
+                  {currentMeta.group}
                 </span>
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
-              <Button
-                variant="outline"
-                size="sm"
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
                 onClick={() => setPaletteOpen(true)}
-                iconLeading={<Search className="h-3.5 w-3.5" />}
+                className="flex h-8 items-center justify-between gap-3 rounded-md border border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)]/70 px-2.5 text-xs text-[var(--mr-text-secondary)] transition-colors hover:border-[var(--mr-border-strong)] hover:text-[var(--mr-text-primary)] sm:w-64"
               >
-                <span className="hidden sm:inline">Rechercher…</span>
-                <Kbd size="sm" className="ml-1 hidden sm:inline-flex">
+                <span className="flex min-w-0 items-center gap-2">
+                  <Search className="h-3.5 w-3.5 shrink-0 text-[var(--mr-text-tertiary)]" />
+                  <span className="hidden truncate sm:inline">Rechercher projet, .env, outil…</span>
+                </span>
+                <Kbd size="sm" className="hidden shrink-0 sm:inline-flex">
                   Ctrl+K
                 </Kbd>
-              </Button>
+              </button>
 
               <Tooltip content="Recharger les données" side="bottom">
                 <IconButton
@@ -517,7 +556,7 @@ export function App() {
                 </IconButton>
               </Tooltip>
 
-              <ThemePicker />
+              <ThemePicker compact />
 
               <Tooltip content="Verrouiller la session" side="bottom">
                 <IconButton
@@ -532,63 +571,9 @@ export function App() {
             </div>
           </header>
 
-          {/* Contextual Sub-tabs for grouped workspaces */}
-          {activeWorkspace === 'projects' && (
-            <div className="border-b border-[var(--mr-border-subtle)] bg-[var(--mr-bg-surface)] px-5 pt-2 sm:px-8">
-              <div className="mx-auto max-w-[1260px]">
-                <Tabs
-                  size="sm"
-                  variant="flush"
-                  value={activeSection}
-                  onValueChange={(v) => setActiveSection(v as ActiveSection)}
-                  items={[
-                    { value: 'projects', label: `Mes projets (${ws.projects.length})` },
-                    {
-                      value: 'pc-sync',
-                      label:
-                        ws.navCounts.pcDriftCount > 0
-                          ? `PC vs GitHub (${ws.navCounts.pcDriftCount})`
-                          : 'PC vs GitHub',
-                    },
-                    {
-                      value: 'dependencies',
-                      label:
-                        ws.navCounts.vulnCount > 0
-                          ? `Dépendances & CVE (${ws.navCounts.vulnCount} CVE)`
-                          : 'Dépendances & CVE',
-                    },
-                    {
-                      value: 'releases',
-                      label: `Releases (${ws.navCounts.activeReleasesCount})`,
-                    },
-                  ]}
-                />
-              </div>
-            </div>
-          )}
-
-          {activeWorkspace === 'tools' && (
-            <div className="border-b border-[var(--mr-border-subtle)] bg-[var(--mr-bg-surface)] px-5 pt-2 sm:px-8">
-              <div className="mx-auto max-w-[1260px]">
-                <Tabs
-                  size="sm"
-                  variant="flush"
-                  value={activeSection}
-                  onValueChange={(v) => setActiveSection(v as ActiveSection)}
-                  items={[
-                    { value: 'runbooks', label: `Runbooks (${ws.runbooks.length})` },
-                    { value: 'tools', label: 'Outils Ops' },
-                    { value: 'watchlist', label: `Veille (${ws.navCounts.openWatchCount})` },
-                    { value: 'github-hub', label: 'Export Hub GitHub' },
-                  ]}
-                />
-              </div>
-            </div>
-          )}
-
           {/* Inline feedback bar */}
           {ws.feedback && (
-            <div className="mx-auto w-full max-w-[1260px] px-5 pt-4 sm:px-8">
+            <div className="mx-auto w-full max-w-[1320px] px-4 pt-4 sm:px-7">
               <Callout
                 size="sm"
                 tone={
@@ -608,7 +593,7 @@ export function App() {
           )}
 
           {/* Active view content */}
-          <main className="mx-auto w-full max-w-[1260px] flex-1 px-5 py-7 sm:px-8">
+          <main className="mx-auto w-full max-w-[1320px] flex-1 px-4 py-6 sm:px-7">
             <Suspense fallback={<ViewFallback />}>
               {activeSection === 'overview' && (
                 <OverviewView

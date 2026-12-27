@@ -27,11 +27,27 @@
   --font-mono: var(--mr-font-family-mono), "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-/* Guarantee crisp flat surfaces with zero stretched vertical sheen gradients on cards */
+/* Strictly flat matte surfaces: eradicate all @monority/ui sheen & toned linear-gradients */
 :root,
-[data-theme] {
+[data-theme],
+[data-depth] {
   --mr-surface-sheen: none;
   --mr-solid-sheen: none;
+  --mr-surface-edge-highlight: 0 0 0 0 transparent;
+  --mr-surface-edge-highlight-strong: 0 0 0 0 transparent;
+}
+
+.mr-card,
+.mr-card[data-tone],
+.mr-stat-card,
+.mr-stat-card[data-variant],
+.mr-callout,
+.mr-badge,
+.mr-button,
+.mr-icon-button,
+.mr-modal__content,
+.mr-popover__content {
+  background-image: none;
 }
 
 @layer base {

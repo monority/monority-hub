@@ -4,7 +4,6 @@ import { Button } from '@monority/ui/button';
 import { Divider } from '@monority/ui/divider';
 import { useTheme } from '@monority/ui/hooks';
 import { Popover } from '@monority/ui/popover';
-import { SegmentedControl } from '@monority/ui/segmented-control';
 
 const THEME_OPTIONS = [
   { id: 'light', label: 'Light', bg: '#ffffff' },
@@ -35,15 +34,13 @@ interface ThemePickerProps {
 }
 
 export function ThemePicker({ compact = false }: ThemePickerProps) {
-  const { theme, resolvedTheme, setTheme, accent, setAccent, depth, setDepth } = useTheme();
+  const { theme, resolvedTheme, setTheme, accent, setAccent } = useTheme();
   const [open, setOpen] = useState(false);
 
   const activeMeta =
     THEME_OPTIONS.find((t) => t.id === theme) ??
     THEME_OPTIONS.find((t) => t.id === resolvedTheme) ??
     THEME_OPTIONS[2];
-
-  const surfaceValue = depth === 'subtle' ? 'subtle' : 'flat';
 
   return (
     <Popover
@@ -67,10 +64,10 @@ export function ThemePicker({ compact = false }: ThemePickerProps) {
       <div className="space-y-3">
         <div>
           <p className="text-xs font-semibold text-[var(--mr-text-primary)]">
-            Apparence @monority/ui
+            Apparence
           </p>
           <p className="text-[11px] text-[var(--mr-text-secondary)]">
-            Palette, accentuation et relief des surfaces
+            Thème et couleur d’accent · Surfaces plates sans dégradé
           </p>
         </div>
 
@@ -131,23 +128,6 @@ export function ThemePicker({ compact = false }: ThemePickerProps) {
               );
             })}
           </div>
-        </div>
-
-        <Divider />
-
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-medium text-[var(--mr-text-secondary)]">
-            Surfaces
-          </span>
-          <SegmentedControl
-            size="sm"
-            value={surfaceValue}
-            onValueChange={(v) => setDepth(v as 'flat' | 'subtle')}
-            options={[
-              { value: 'flat', label: 'Plat' },
-              { value: 'subtle', label: 'Subtil' },
-            ]}
-          />
         </div>
       </div>
     </Popover>
