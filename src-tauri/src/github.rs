@@ -517,9 +517,9 @@ mod tests {
 
     #[test]
     fn validates_token_format() {
-        assert!(sanitize_github_token_input("github_pat_11ABCDEF0123456789").is_ok());
+        assert!(sanitize_github_token_input("test_fixture_token_0123456789").is_ok());
         assert!(sanitize_github_token_input("short").is_err());
-        assert!(sanitize_github_token_input("github_pat_11ABC with space").is_err());
-        assert!(sanitize_github_token_input("github_pat_11ABC\nline").is_err());
+        assert!(sanitize_github_token_input("test_fixture_token with space").is_err());
+        assert!(sanitize_github_token_input("test_fixture_token\nline").is_err());
     }
 }

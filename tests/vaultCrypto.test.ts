@@ -28,10 +28,11 @@ describe('server/vaultCrypto — AES-256-GCM at rest', () => {
     const key = deriveVaultKey('super-secret-master-pass', salt);
     const wrongKey = deriveVaultKey('wrong-master-pass', salt);
 
-    const envelope = encryptStringAtRest('ghp_exampleSecretToken123', key);
+    const sampleValue = 'test_encrypted_payload_value_123';
+    const envelope = encryptStringAtRest(sampleValue, key);
     assert.equal(isEncryptedField(envelope), true);
-    assert.notEqual(envelope.ct, 'ghp_exampleSecretToken123');
-    assert.equal(decryptStringAtRest(envelope, key), 'ghp_exampleSecretToken123');
+    assert.notEqual(envelope.ct, sampleValue);
+    assert.equal(decryptStringAtRest(envelope, key), sampleValue);
 
     // Wrong key must fail authentication tag verification
     assert.equal(decryptStringAtRest(envelope, wrongKey), null);

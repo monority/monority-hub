@@ -325,12 +325,12 @@ mod tests {
         let key = derive_vault_key("MonorityVault#2026", &salt).expect("derive ok");
         let wrong_key = derive_vault_key("WrongVault#2026", &salt).expect("derive ok");
 
-        let pat = "github_pat_11ABCDEF0123456789_example";
-        let encrypted = encrypt_secret_value(pat, &key).expect("encrypt ok");
+        let sample = "test_fixture_token_0123456789_example";
+        let encrypted = encrypt_secret_value(sample, &key).expect("encrypt ok");
         assert!(encrypted.starts_with(ENVELOPE_PREFIX));
-        assert!(!encrypted.contains(pat));
+        assert!(!encrypted.contains(sample));
 
-        assert_eq!(decrypt_secret_value(&encrypted, &key), pat);
+        assert_eq!(decrypt_secret_value(&encrypted, &key), sample);
         assert_eq!(decrypt_secret_value(&encrypted, &wrong_key), "");
     }
 }

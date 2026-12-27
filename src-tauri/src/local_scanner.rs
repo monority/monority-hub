@@ -671,7 +671,7 @@ mod tests {
 [remote "upstream"]
     url = https://github.com/other/fork-base.git
 [remote "origin"]
-    url = https://ghp_secretToken123@github.com/monority/fullstack-skyllswap-react.git
+    url = https://dummy_cred_123@github.com/monority/fullstack-skyllswap-react.git
 "#;
         assert_eq!(
             parse_git_config_for_github_repo(cfg).as_deref(),

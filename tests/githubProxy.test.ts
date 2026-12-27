@@ -55,13 +55,13 @@ test('validateGitHubApiPath blocks host overrides, traversal, CRLF, and unlisted
 
 test('sanitizeGitHubTokenInput validates format and blocks whitespace/control chars', () => {
   assert.equal(
-    sanitizeGitHubTokenInput('  github_pat_11ABCDEF0123456789_example  '),
-    'github_pat_11ABCDEF0123456789_example'
+    sanitizeGitHubTokenInput('  test_fixture_token_0123456789  '),
+    'test_fixture_token_0123456789'
   );
   assert.throws(() => sanitizeGitHubTokenInput(''));
   assert.throws(() => sanitizeGitHubTokenInput('short'));
-  assert.throws(() => sanitizeGitHubTokenInput('github_pat_11ABC with spaces'));
-  assert.throws(() => sanitizeGitHubTokenInput('github_pat_11ABC\nnewline'));
+  assert.throws(() => sanitizeGitHubTokenInput('test_fixture_token with spaces'));
+  assert.throws(() => sanitizeGitHubTokenInput('test_fixture_token\nnewline'));
 });
 
 test('resolveGitHubToken prioritizes encrypted vault token and falls back to GITHUB_TOKEN env var', () => {
@@ -76,26 +76,27 @@ test('resolveGitHubToken prioritizes encrypted vault token and falls back to GIT
     assert.deepEqual(resolveGitHubToken(emptyStore, key), { token: null, source: 'none' });
 
     // Env fallback when vault has no token
-    process.env.GITHUB_TOKEN = 'github_pat_env_fallback_1234567890';
+    const envFixtureToken = 'test_env_fallback_token_1234567890';
+    process.env.GITHUB_TOKEN = envFixtureToken;
     assert.deepEqual(resolveGitHubToken(emptyStore, key), {
-      token: 'github_pat_env_fallback_1234567890',
+      token: envFixtureToken,
       source: 'env',
     });
 
     // Vault encrypted token overrides env var and never stores plaintext
-    const vaultPat = 'github_pat_vault_primary_9876543210';
-    const encrypted = encryptStringAtRest(vaultPat, key);
-    assert.equal(JSON.stringify(encrypted).includes(vaultPat), false);
+    const vaultFixtureToken = 'test_vault_primary_token_9876543210';
+    const encrypted = encryptStringAtRest(vaultFixtureToken, key);
+    assert.equal(JSON.stringify(encrypted).includes(vaultFixtureToken), false);
 
     const storeWithVault: DiskStore = { version: 2, githubToken: encrypted };
     assert.deepEqual(resolveGitHubToken(storeWithVault, key), {
-      token: vaultPat,
+      token: vaultFixtureToken,
       source: 'vault',
     });
 
     // Wrong key cannot decrypt vault token and safely falls back to env
     assert.deepEqual(resolveGitHubToken(storeWithVault, wrongKey), {
-      token: 'github_pat_env_fallback_1234567890',
+      token: envFixtureToken,
       source: 'env',
     });
   } finally {

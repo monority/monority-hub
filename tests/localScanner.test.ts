@@ -46,7 +46,7 @@ describe('server/localScanner — confinement, symlinks & workspace detection', 
     );
     await fs.writeFile(
       path.join(projB, '.git', 'config'),
-      '[remote "origin"]\n\turl = https://ghp_superSecret123@github.com/monority/beta-rust-app.git\n',
+      '[remote "origin"]\n\turl = https://dummy_cred_123@github.com/monority/beta-rust-app.git\n',
       'utf8'
     );
     await fs.writeFile(path.join(projB, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8');
@@ -136,7 +136,7 @@ describe('server/localScanner — confinement, symlinks & workspace detection', 
       'monority/monority-hub'
     );
     assert.equal(
-      extractGitHubSlugFromRemoteUrl('https://ghp_secret@github.com/monority/ortium.git'),
+      extractGitHubSlugFromRemoteUrl('https://dummy_cred@github.com/monority/ortium.git'),
       'monority/ortium'
     );
     assert.equal(
