@@ -27,15 +27,17 @@ import {
   parseEnvFileContent,
 } from '../lib/audit';
 import { createUniqueId } from '../lib/id';
-import type { EnvScope, EnvVarEntry, RepoEntry } from '../types';
+import type { EnvScope, EnvVarEntry, GitHubConnectionStatus, RepoEntry } from '../types';
 
 interface EnvVaultViewProps {
   projects: RepoEntry[];
   envVars: EnvVarEntry[];
+  githubStatus?: GitHubConnectionStatus | null;
   onSetEnvVars: (next: EnvVarEntry[]) => void;
   onPullEnvFromGitHub: (projectId: string) => void;
   onOpenLocalScanner: (projectId?: string) => void;
   onOpenVaultMigration: () => void;
+  onOpenGitHubAuth: () => void;
 }
 
 const SCOPES: EnvScope[] = ['local', 'dev', 'staging', 'prod'];
@@ -45,10 +47,12 @@ const SCOPE_OPTIONS = SCOPES.map((s) => ({ value: s, label: s }));
 export function EnvVaultView({
   projects,
   envVars,
+  githubStatus,
   onSetEnvVars,
   onPullEnvFromGitHub,
   onOpenLocalScanner,
   onOpenVaultMigration,
+  onOpenGitHubAuth,
 }: EnvVaultViewProps) {
   const [viewMode, setViewMode] = useState<'list' | 'diff'>('list');
   const [projectFilter, setProjectFilter] = useState<string>('all');
@@ -294,6 +298,17 @@ export function EnvVaultView({
             onClick={() => setPanelMode((m) => (m === 'import' ? 'none' : 'import'))}
           >
             Importer .env
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            iconLeading={<KeyRound className="h-3.5 w-3.5" />}
+            onClick={onOpenGitHubAuth}
+          >
+            {githubStatus?.valid && githubStatus.login
+              ? `GitHub · @${githubStatus.login}`
+              : 'Token GitHub'}
           </Button>
 
           <Button

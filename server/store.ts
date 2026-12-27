@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { DATA_DIR, STORE_FILE } from './config.ts';
+import type { EncryptedFieldEnvelope } from './vaultCrypto.ts';
 
 export interface AuthHashRecord {
   salt: string;
@@ -12,6 +13,7 @@ export interface DiskStore {
   version: number;
   authHash?: AuthHashRecord;
   vaultSalt?: string;
+  githubToken?: EncryptedFieldEnvelope;
   updatedAt?: string;
   state?: Record<string, unknown>;
 }

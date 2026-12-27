@@ -23,6 +23,7 @@ import { Spinner } from '@monority/ui/spinner';
 import { Tabs } from '@monority/ui/tabs';
 import { AuthGate } from './components/AuthGate';
 import { CommandPalette } from './components/CommandPalette';
+import { GitHubAuthModal } from './components/GitHubAuthModal';
 import { LocalScanModal } from './components/LocalScanModal';
 import { ThemePicker } from './components/ThemePicker';
 import { VaultBackupModal } from './components/VaultBackupModal';
@@ -136,6 +137,7 @@ function ViewFallback() {
 export function App() {
   const ws = useHubWorkspace();
   const sync = useHubSync({
+    authenticated: ws.authenticated,
     projects: ws.projects,
     setProjects: ws.setProjects,
     setEnvVars: ws.setEnvVars,
@@ -153,6 +155,7 @@ export function App() {
   const [vaultModalOpen, setVaultModalOpen] = useState(false);
   const [vaultModalInitialTab, setVaultModalInitialTab] = useState<'export' | 'import'>('export');
   const [vaultModalMigration, setVaultModalMigration] = useState(false);
+  const [githubModalOpen, setGithubModalOpen] = useState(false);
 
   const activeWorkspace = sectionToWorkspace(activeSection);
 
@@ -622,6 +625,7 @@ export function App() {
                   auditingIds={sync.auditingIds}
                   scanningAccount={sync.scanningAccount}
                   addingRepo={sync.addingRepo}
+                  githubStatus={sync.githubStatus}
                   onSelectProject={ws.setSelectedProjectId}
                   onAddGitHubRepo={sync.handleAddGitHubRepo}
                   onAddManualProject={sync.handleAddManualProject}
@@ -631,6 +635,7 @@ export function App() {
                   onAuditDepsOne={(id) => void sync.handleAuditDepsOne(id)}
                   onPullEnvTemplateOne={(id) => void sync.handlePullEnvTemplateOne(id)}
                   onScanAccount={() => void sync.handleScanAccount()}
+                  onOpenGitHubAuth={() => setGithubModalOpen(true)}
                   onOpenLocalScanner={handleOpenLocalScanner}
                   onNavigate={handleNavigate}
                 />
@@ -644,10 +649,12 @@ export function App() {
                   scanningWorkspace={sync.scanningWorkspace}
                   syncingIds={sync.syncingIds}
                   syncingAll={sync.syncingAll}
+                  githubStatus={sync.githubStatus}
                   onSyncOne={(id) => void sync.handleSyncOne(id)}
                   onSyncAll={() => void sync.handleSyncAll()}
                   onQuickScanWorkspace={() => void sync.handleQuickScanWorkspace()}
                   onOpenLocalScanner={handleOpenLocalScanner}
+                  onOpenGitHubAuth={() => setGithubModalOpen(true)}
                   onSelectProject={handleSelectProjectAndOpen}
                   onLinkProjectToGitHub={sync.handleLinkProjectToGitHub}
                   onMergeProjects={ws.handleMergeProjects}
@@ -680,10 +687,12 @@ export function App() {
                 <EnvVaultView
                   projects={ws.projects}
                   envVars={ws.envVars}
+                  githubStatus={sync.githubStatus}
                   onSetEnvVars={ws.setEnvVars}
                   onPullEnvFromGitHub={(id) => void sync.handlePullEnvTemplateOne(id)}
                   onOpenLocalScanner={handleOpenLocalScanner}
                   onOpenVaultMigration={handleOpenVaultMigration}
+                  onOpenGitHubAuth={() => setGithubModalOpen(true)}
                 />
               )}
 
@@ -791,6 +800,18 @@ export function App() {
         getFullSnapshot={ws.getFullSnapshot}
         onExportSanitizedJson={ws.handleExportSanitizedJson}
         onRestoreSnapshot={ws.handleRestoreSnapshot}
+      />
+
+      {/* GitHub Private Access & Quota Modal */}
+      <GitHubAuthModal
+        open={githubModalOpen}
+        onClose={() => setGithubModalOpen(false)}
+        status={sync.githubStatus}
+        checking={sync.checkingGitHub}
+        saving={sync.savingGitHubToken}
+        onTestConnection={() => sync.handleRefreshGitHubStatus(true)}
+        onSaveToken={sync.handleSaveGitHubToken}
+        onDeleteToken={sync.handleDeleteGitHubToken}
       />
     </div>
   );

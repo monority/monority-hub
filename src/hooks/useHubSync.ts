@@ -1,4 +1,4 @@
-import { useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import {
   auditDependenciesAgainstNpm,
   auditVulnerabilitiesOsv,
@@ -13,8 +13,14 @@ import {
   fetchUserPublicRepos,
   parseGitHubRepo,
   pullGitHubUpdates,
+  setGitHubRateLimitListener,
 } from '../lib/github';
-import { scanLocalFolderServer } from '../lib/apiClient';
+import {
+  deleteGitHubToken,
+  fetchGitHubStatus,
+  saveGitHubToken,
+  scanLocalFolderServer,
+} from '../lib/apiClient';
 import { createUniqueId } from '../lib/id';
 import {
   matchLocalProjectForGitHubRepo,
@@ -26,6 +32,7 @@ import { generateRepositoryFiles } from '../lib/repoGenerator';
 import type {
   DependencyCheck,
   EnvVarEntry,
+  GitHubConnectionStatus,
   HubRepoConfig,
   ItemCategory,
   RepoEntry,
@@ -48,6 +55,7 @@ export interface LocalScanBatchItem {
 }
 
 interface UseHubSyncParams {
+  authenticated?: boolean;
   projects: RepoEntry[];
   setProjects: Dispatch<SetStateAction<RepoEntry[]>>;
   setEnvVars: Dispatch<SetStateAction<EnvVarEntry[]>>;
@@ -58,6 +66,7 @@ interface UseHubSyncParams {
 }
 
 export function useHubSync({
+  authenticated = false,
   projects,
   setProjects,
   setEnvVars,
@@ -75,6 +84,103 @@ export function useHubSync({
   const [addingRepo, setAddingRepo] = useState(false);
   const [exportingZip, setExportingZip] = useState(false);
 
+  const [githubStatus, setGitHubStatus] = useState<GitHubConnectionStatus | null>(null);
+  const [checkingGitHub, setCheckingGitHub] = useState(false);
+  const [savingGitHubToken, setSavingGitHubToken] = useState(false);
+
+  const handleRefreshGitHubStatus = useCallback(
+    async (verify = true): Promise<GitHubConnectionStatus | null> => {
+      setCheckingGitHub(true);
+      try {
+        const res = await fetchGitHubStatus(verify);
+        if (res.data) {
+          setGitHubStatus(res.data);
+          return res.data;
+        }
+        return null;
+      } finally {
+        setCheckingGitHub(false);
+      }
+    },
+    []
+  );
+
+  const handleSaveGitHubToken = useCallback(
+    async (pat: string): Promise<{ ok: boolean; error?: string }> => {
+      setSavingGitHubToken(true);
+      try {
+        const res = await saveGitHubToken(pat);
+        if (res.data && res.data.valid) {
+          setGitHubStatus(res.data);
+          setFeedback({
+            tone: 'success',
+            message: res.data.login
+              ? `GitHub connecté en tant que @${res.data.login} (dépôts privés activés).`
+              : 'Token GitHub enregistré et chiffré dans le coffre.',
+          });
+          return { ok: true };
+        }
+        return {
+          ok: false,
+          error: res.error || res.data?.error || 'Impossible de valider ce token GitHub.',
+        };
+      } finally {
+        setSavingGitHubToken(false);
+      }
+    },
+    [setFeedback]
+  );
+
+  const handleDeleteGitHubToken = useCallback(async (): Promise<void> => {
+    setSavingGitHubToken(true);
+    try {
+      const res = await deleteGitHubToken();
+      if (res.data) {
+        setGitHubStatus(res.data);
+        setFeedback({
+          tone: 'neutral',
+          message:
+            res.data.source === 'env'
+              ? 'Token supprimé du coffre (bascule sur GITHUB_TOKEN d’environnement).'
+              : 'Token GitHub supprimé du coffre (retour en mode public).',
+        });
+      }
+    } finally {
+      setSavingGitHubToken(false);
+    }
+  }, [setFeedback]);
+
+  useEffect(() => {
+    setGitHubRateLimitListener((info) => {
+      setGitHubStatus((prev) => {
+        if (!prev) {
+          return {
+            configured: false,
+            source: 'none',
+            rateLimitRemaining: info.remaining,
+            rateLimitLimit: info.limit,
+            rateLimitResetAt: info.resetAt,
+          };
+        }
+        return {
+          ...prev,
+          rateLimitRemaining: info.remaining ?? prev.rateLimitRemaining,
+          rateLimitLimit: info.limit ?? prev.rateLimitLimit,
+          rateLimitResetAt: info.resetAt ?? prev.rateLimitResetAt,
+        };
+      });
+    });
+    return () => setGitHubRateLimitListener(null);
+  }, []);
+
+  useEffect(() => {
+    if (!authenticated) {
+      setGitHubStatus(null);
+      return;
+    }
+    void handleRefreshGitHubStatus(true);
+  }, [authenticated, handleRefreshGitHubStatus]);
+
   const syncSingleProject = async (target: RepoEntry): Promise<{ ok: boolean; note?: string }> => {
     let updatedLatest = target.latestVersion;
     let updatedReleaseUrl = target.releaseUrl;
@@ -84,6 +190,7 @@ export function useHubSync({
     let updatedDoc = target.docMarkdown;
     let updatedLicenseText = target.licenseText;
     let updatedLicenseSpdx = target.licenseSpdx;
+    let updatedIsPrivate = target.isPrivate;
     let syncError: string | undefined;
 
     if (target.repo) {
@@ -93,6 +200,7 @@ export function useHubSync({
       });
 
       if (ghRes.data) {
+        updatedIsPrivate = ghRes.data.isPrivate;
         if (ghRes.data.latestVersion) updatedLatest = ghRes.data.latestVersion;
         if (ghRes.data.releases.length > 0) {
           updatedReleases = ghRes.data.releases;
@@ -126,6 +234,7 @@ export function useHubSync({
         p.id === target.id
           ? {
               ...p,
+              isPrivate: updatedIsPrivate,
               latestVersion: updatedLatest,
               releaseUrl: updatedReleaseUrl,
               publishedAt: updatedPublishedAt,
@@ -768,6 +877,7 @@ export function useHubSync({
               ? {
                   ...p,
                   repo: d.repoSlug,
+                  isPrivate: d.isPrivate,
                   summary: p.summary.startsWith('Projet local importé') ? d.description : p.summary,
                   homepage: p.homepage || d.homepage,
                   latestVersion: d.latestVersion,
@@ -802,7 +912,7 @@ export function useHubSync({
       setSelectedProjectId(existingLocal.id);
       setFeedback({
         tone: 'warning',
-        message: `${slug} lié au projet PC "${existingLocal.name}" en mode privé (${res.error || 'inaccessible publiquement'}).`,
+        message: `${slug} lié au projet PC "${existingLocal.name}" (${res.error || 'configure un token GitHub pour les dépôts privés'}).`,
       });
       return;
     }
@@ -816,6 +926,7 @@ export function useHubSync({
         name: d.name,
         category,
         repo: d.repoSlug,
+        isPrivate: d.isPrivate,
         summary: d.description,
         homepage: d.homepage,
         latestVersion: d.latestVersion,
@@ -831,7 +942,10 @@ export function useHubSync({
       };
       setProjects((prev) => [entry, ...prev]);
       setSelectedProjectId(id);
-      setFeedback({ tone: 'success', message: `${d.repoSlug} importé depuis GitHub.` });
+      setFeedback({
+        tone: 'success',
+        message: `${d.repoSlug}${d.isPrivate ? ' (privé)' : ''} importé depuis GitHub.`,
+      });
       return;
     }
 
@@ -895,7 +1009,16 @@ export function useHubSync({
   const handleScanAccount = async () => {
     setScanningAccount(true);
     setFeedback(null);
-    const res = await fetchUserPublicRepos(config.owner || 'monority');
+
+    let effectiveLogin = githubStatus?.valid ? githubStatus.login : undefined;
+    if (!effectiveLogin && githubStatus?.configured) {
+      const refreshed = await handleRefreshGitHubStatus(true);
+      effectiveLogin = refreshed?.valid ? refreshed.login : undefined;
+    }
+
+    const res = await fetchUserPublicRepos(config.owner || 'monority', {
+      authenticatedLogin: effectiveLogin,
+    });
     setScanningAccount(false);
 
     if (res.error || !res.repos) {
@@ -906,6 +1029,12 @@ export function useHubSync({
       return;
     }
 
+    const discoveredBySlug = new Map(
+      res.repos.map((r) => [r.fullName.toLowerCase(), r])
+    );
+
+    // Refresh visibility flag (isPrivate) and pushedAt on already-tracked repos
+    let visibilityUpdatedCount = 0;
     const existingSlugs = new Set(
       projects
         .map((p) => parseGitHubRepo(p.repo)?.toLowerCase() || p.repo.toLowerCase())
@@ -919,9 +1048,29 @@ export function useHubSync({
     );
 
     if (discovered.length === 0) {
+      setProjects((prev) =>
+        prev.map((p) => {
+          const slug = parseGitHubRepo(p.repo)?.toLowerCase() || p.repo.toLowerCase();
+          const match = slug ? discoveredBySlug.get(slug) : undefined;
+          if (!match) return p;
+          if (p.isPrivate !== match.isPrivate || (match.pushedAt && p.pushedAt !== match.pushedAt)) {
+            visibilityUpdatedCount += 1;
+            return {
+              ...p,
+              isPrivate: match.isPrivate,
+              pushedAt: match.pushedAt || p.pushedAt,
+            };
+          }
+          return p;
+        })
+      );
+      const scopeText = res.includedPrivate ? 'publics et privés' : 'publics';
       setFeedback({
         tone: 'neutral',
-        message: `Tous les dépôts publics de @${config.owner} sont déjà dans le hub.`,
+        message:
+          visibilityUpdatedCount > 0
+            ? `Tous les dépôts ${scopeText} de @${config.owner} sont déjà dans le hub (métadonnées mises à jour).`
+            : `Tous les dépôts ${scopeText} de @${config.owner} sont déjà dans le hub.`,
       });
       return;
     }
@@ -940,6 +1089,7 @@ export function useHubSync({
         usedLocalIds.add(candidate.id);
         linkedPatches.set(candidate.id, {
           repo: r.fullName,
+          isPrivate: r.isPrivate,
           pushedAt: r.pushedAt || candidate.pushedAt,
           homepage: candidate.homepage || r.homepage,
           licenseSpdx: candidate.licenseSpdx === 'LICENSE' ? r.licenseSpdx : candidate.licenseSpdx,
@@ -952,6 +1102,7 @@ export function useHubSync({
           name: r.name,
           category: 'app',
           repo: r.fullName,
+          isPrivate: r.isPrivate,
           summary: r.description,
           homepage: r.homepage,
           latestVersion: '—',
@@ -968,10 +1119,19 @@ export function useHubSync({
     setProjects((prev) => {
       const updated = prev.map((p) => {
         const patch = linkedPatches.get(p.id);
-        return patch ? { ...p, ...patch } : p;
+        if (patch) return { ...p, ...patch };
+        const slug = parseGitHubRepo(p.repo)?.toLowerCase() || p.repo.toLowerCase();
+        const match = slug ? discoveredBySlug.get(slug) : undefined;
+        if (match && p.isPrivate !== match.isPrivate) {
+          return { ...p, isPrivate: match.isPrivate };
+        }
+        return p;
       });
       return created.length > 0 ? [...created, ...updated] : updated;
     });
+
+    const newPrivateCount = discovered.filter((r) => r.isPrivate).length;
+    const newPublicCount = discovered.length - newPrivateCount;
 
     const parts: string[] = [];
     if (linkedPatches.size > 0) {
@@ -980,7 +1140,17 @@ export function useHubSync({
       );
     }
     if (created.length > 0) {
-      parts.push(`${created.length} nouveau(x) dépôt(s) public(s) importé(s)`);
+      if (newPrivateCount > 0 && newPublicCount > 0) {
+        parts.push(
+          `${created.length} dépôt(s) importé(s) (${newPrivateCount} privé${newPrivateCount > 1 ? 's' : ''}, ${newPublicCount} public${newPublicCount > 1 ? 's' : ''})`
+        );
+      } else if (newPrivateCount > 0) {
+        parts.push(
+          `${created.length} dépôt${created.length > 1 ? 's' : ''} privé${created.length > 1 ? 's' : ''} importé${created.length > 1 ? 's' : ''}`
+        );
+      } else {
+        parts.push(`${created.length} nouveau(x) dépôt(s) public(s) importé(s)`);
+      }
     }
 
     setFeedback({
@@ -1030,6 +1200,12 @@ export function useHubSync({
     scanningWorkspace,
     addingRepo,
     exportingZip,
+    githubStatus,
+    checkingGitHub,
+    savingGitHubToken,
+    handleRefreshGitHubStatus,
+    handleSaveGitHubToken,
+    handleDeleteGitHubToken,
     handleSyncOne,
     handleSyncAll,
     handleAuditDepsOne,

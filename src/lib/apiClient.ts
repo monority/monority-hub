@@ -1,5 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { DomainScanReport, UptimeSample } from '../types';
+import type {
+  DomainScanReport,
+  GitHubConnectionStatus,
+  GitHubRateLimitInfo,
+  UptimeSample,
+} from '../types';
 
 let inMemoryBearerToken: string | null = null;
 let unauthorizedHandler: (() => void) | null = null;
@@ -13,6 +18,10 @@ export function isTauriRuntime(): boolean {
 
 export function setSessionToken(token: string | null): void {
   inMemoryBearerToken = token;
+}
+
+export function hasActiveSessionToken(): boolean {
+  return Boolean(inMemoryBearerToken);
 }
 
 export function setUnauthorizedHandler(handler: (() => void) | null): void {
@@ -259,4 +268,46 @@ export async function pickLocalFolderNative() {
     return { status: 400, error: 'Sélecteur natif disponible uniquement dans l’application desktop Rust.' };
   }
   return tauriCall<string | null>('pick_folder_native');
+}
+
+export interface GitHubProxyResponse<T = unknown> {
+  status: number;
+  data: T | null;
+  error?: string;
+  rateLimit: GitHubRateLimitInfo;
+}
+
+export async function fetchGitHubStatus(verify = false) {
+  if (isTauriRuntime()) {
+    return tauriCall<GitHubConnectionStatus>('github_status', { verify });
+  }
+  const suffix = verify ? '?verify=1' : '';
+  return apiFetch<GitHubConnectionStatus>(`/api/github/status${suffix}`, { method: 'GET' });
+}
+
+export async function saveGitHubToken(pat: string) {
+  if (isTauriRuntime()) {
+    return tauriCall<GitHubConnectionStatus>('github_set_token', { pat });
+  }
+  return apiFetch<GitHubConnectionStatus>('/api/github/token', {
+    method: 'PUT',
+    body: JSON.stringify({ token: pat }),
+  });
+}
+
+export async function deleteGitHubToken() {
+  if (isTauriRuntime()) {
+    return tauriCall<GitHubConnectionStatus>('github_clear_token');
+  }
+  return apiFetch<GitHubConnectionStatus>('/api/github/token', { method: 'DELETE' });
+}
+
+export async function proxyGitHubApi<T = unknown>(path: string) {
+  if (isTauriRuntime()) {
+    return tauriCall<GitHubProxyResponse<T>>('github_proxy', { path });
+  }
+  return apiFetch<GitHubProxyResponse<T>>('/api/github/proxy', {
+    method: 'POST',
+    body: JSON.stringify({ path }),
+  });
 }

@@ -3,7 +3,9 @@ import {
   ExternalLink,
   FolderGit2,
   FolderSearch,
+  KeyRound,
   Laptop,
+  Lock,
   Package,
   Pin,
   Plus,
@@ -27,6 +29,7 @@ import { formatRelativeDate } from '../lib/github';
 import type {
   ActiveSection,
   EnvVarEntry,
+  GitHubConnectionStatus,
   HealthStatus,
   ItemCategory,
   RepoEntry,
@@ -41,6 +44,7 @@ interface ProjectsViewProps {
   auditingIds: Set<string>;
   scanningAccount: boolean;
   addingRepo: boolean;
+  githubStatus?: GitHubConnectionStatus | null;
   onSelectProject: (id: string) => void;
   onAddGitHubRepo: (input: string, category: ItemCategory) => Promise<void>;
   onAddManualProject: (payload: {
@@ -58,6 +62,7 @@ interface ProjectsViewProps {
   onAuditDepsOne: (id: string) => void;
   onPullEnvTemplateOne: (id: string) => void;
   onScanAccount: () => void;
+  onOpenGitHubAuth: () => void;
   onOpenLocalScanner: (projectId?: string) => void;
   onNavigate: (section: ActiveSection) => void;
 }
@@ -86,6 +91,7 @@ export function ProjectsView({
   auditingIds,
   scanningAccount,
   addingRepo,
+  githubStatus,
   onSelectProject,
   onAddGitHubRepo,
   onAddManualProject,
@@ -95,6 +101,7 @@ export function ProjectsView({
   onAuditDepsOne,
   onPullEnvTemplateOne,
   onScanAccount,
+  onOpenGitHubAuth,
   onOpenLocalScanner,
   onNavigate,
 }: ProjectsViewProps) {
@@ -196,6 +203,21 @@ export function ProjectsView({
             onClick={() => onNavigate('pc-sync')}
           >
             PC vs GitHub
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            iconLeading={<KeyRound className="h-3.5 w-3.5" />}
+            onClick={onOpenGitHubAuth}
+            title={
+              githubStatus?.valid && githubStatus.login
+                ? `Connecté à GitHub (@${githubStatus.login}) — dépôts privés activés`
+                : 'Configurer un token GitHub pour accéder aux dépôts privés'
+            }
+          >
+            {githubStatus?.valid && githubStatus.login
+              ? `GitHub · @${githubStatus.login}`
+              : 'Connexion GitHub'}
           </Button>
           <Button
             size="sm"
@@ -415,8 +437,14 @@ export function ProjectsView({
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-[var(--mr-text-primary)]">
-                            {project.name}
+                          <p className="flex items-center gap-1.5 truncate text-sm font-semibold text-[var(--mr-text-primary)]">
+                            <span className="truncate">{project.name}</span>
+                            {project.isPrivate && (
+                              <Lock
+                                className="h-3 w-3 shrink-0 text-[var(--mr-text-tertiary)]"
+                                aria-label="Dépôt privé"
+                              />
+                            )}
                           </p>
                           <p className="mt-0.5 truncate text-xs text-[var(--mr-text-secondary)]">
                             <span>{CATEGORY_LABELS[project.category]}</span>
@@ -456,6 +484,15 @@ export function ProjectsView({
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--mr-text-secondary)]">
                     <span>{CATEGORY_LABELS[active.project.category]}</span>
+                    {active.project.isPrivate && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="inline-flex items-center gap-1 text-[var(--mr-text-tertiary)]">
+                          <Lock className="h-3 w-3" />
+                          <span>Privé</span>
+                        </span>
+                      </>
+                    )}
                     <span aria-hidden="true">·</span>
                     <span className="font-mono">{active.project.licenseSpdx}</span>
                     {active.project.lastSyncedAt && (

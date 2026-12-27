@@ -25,6 +25,8 @@ const MAX_LOGIN_ATTEMPTS: usize = 10;
 pub struct DiskStore {
     pub auth_hash: Option<String>,
     pub vault_salt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub github_token: Option<String>,
     pub state: Option<Value>,
     pub updated_at: Option<String>,
 }
@@ -185,7 +187,7 @@ pub fn derive_vault_key(password: &str, salt_b64: &str) -> Result<[u8; 32], Stri
     Ok(out)
 }
 
-fn encrypt_secret_value(plaintext: &str, key: &[u8; 32]) -> Result<String, String> {
+pub(crate) fn encrypt_secret_value(plaintext: &str, key: &[u8; 32]) -> Result<String, String> {
     if plaintext.is_empty() || plaintext.starts_with(ENVELOPE_PREFIX) {
         return Ok(plaintext.to_string());
     }
@@ -203,7 +205,7 @@ fn encrypt_secret_value(plaintext: &str, key: &[u8; 32]) -> Result<String, Strin
     ))
 }
 
-fn decrypt_secret_value(raw: &str, key: &[u8; 32]) -> String {
+pub(crate) fn decrypt_secret_value(raw: &str, key: &[u8; 32]) -> String {
     let Some(rest) = raw.strip_prefix(ENVELOPE_PREFIX) else {
         return raw.to_string();
     };
@@ -315,5 +317,20 @@ mod tests {
         assert!(!session.check_rate_limit());
         session.clear_failed_attempts();
         assert!(session.check_rate_limit());
+    }
+
+    #[test]
+    fn encrypts_and_decrypts_github_token_with_aes_gcm() {
+        let salt = generate_vault_salt();
+        let key = derive_vault_key("MonorityVault#2026", &salt).expect("derive ok");
+        let wrong_key = derive_vault_key("WrongVault#2026", &salt).expect("derive ok");
+
+        let pat = "github_pat_11ABCDEF0123456789_example";
+        let encrypted = encrypt_secret_value(pat, &key).expect("encrypt ok");
+        assert!(encrypted.starts_with(ENVELOPE_PREFIX));
+        assert!(!encrypted.contains(pat));
+
+        assert_eq!(decrypt_secret_value(&encrypted, &key), pat);
+        assert_eq!(decrypt_secret_value(&encrypted, &wrong_key), "");
     }
 }

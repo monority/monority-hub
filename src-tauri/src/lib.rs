@@ -1,3 +1,4 @@
+mod github;
 mod local_scanner;
 mod network;
 mod vault;
@@ -11,6 +12,10 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::github::{
+    proxy_github_get, resolve_github_token, sanitize_github_token_input, verify_github_connection,
+    GitHubConnectionStatus, GitHubProxyResult,
+};
 use crate::local_scanner::{
     detect_workspace_suggestions, scan_local_directory, LocalEnvInfo, ServerLocalScanPayload,
 };
@@ -19,8 +24,9 @@ use crate::network::{
     UptimeProbeResult,
 };
 use crate::vault::{
-    decrypt_state_env_secrets, derive_vault_key, encrypt_state_env_secrets, generate_vault_salt,
-    hash_master_password, read_disk_store, verify_master_password, write_disk_store, AppSession,
+    decrypt_state_env_secrets, derive_vault_key, encrypt_secret_value, encrypt_state_env_secrets,
+    generate_vault_salt, hash_master_password, read_disk_store, verify_master_password,
+    write_disk_store, AppSession,
 };
 
 #[derive(Serialize)]
@@ -307,6 +313,113 @@ async fn http_test(
     run_http_test(&method, &url, headers.unwrap_or_default(), body).await
 }
 
+#[tauri::command]
+async fn github_status(
+    token: Option<String>,
+    verify: Option<bool>,
+    session: State<'_, Mutex<AppSession>>,
+) -> Result<GitHubConnectionStatus, String> {
+    let (resolved_pat, source) = {
+        let guard = session
+            .lock()
+            .map_err(|_| "Erreur interne de session.".to_string())?;
+        let vault_key = guard.require_vault_key(token.as_deref())?;
+        let store = read_disk_store(&guard.store_path);
+        resolve_github_token(&store, &vault_key)
+    };
+
+    if !verify.unwrap_or(false) {
+        return Ok(GitHubConnectionStatus {
+            configured: resolved_pat.is_some(),
+            source,
+            valid: None,
+            login: None,
+            avatar_url: None,
+            rate_limit_remaining: None,
+            rate_limit_limit: None,
+            rate_limit_reset_at: None,
+            error: None,
+        });
+    }
+
+    Ok(verify_github_connection(resolved_pat.as_deref(), &source).await)
+}
+
+#[tauri::command]
+async fn github_set_token(
+    token: Option<String>,
+    pat: String,
+    session: State<'_, Mutex<AppSession>>,
+) -> Result<GitHubConnectionStatus, String> {
+    let (store_path, vault_key) = {
+        let guard = session
+            .lock()
+            .map_err(|_| "Erreur interne de session.".to_string())?;
+        let vault_key = guard.require_vault_key(token.as_deref())?;
+        (guard.store_path.clone(), vault_key)
+    };
+
+    let clean_pat = sanitize_github_token_input(&pat)?;
+    let verification = verify_github_connection(Some(&clean_pat), "vault").await;
+    if verification.valid != Some(true) {
+        return Err(verification
+            .error
+            .unwrap_or_else(|| "Token GitHub refusé par api.github.com.".to_string()));
+    }
+
+    let encrypted = encrypt_secret_value(&clean_pat, &vault_key)?;
+    {
+        let guard = session
+            .lock()
+            .map_err(|_| "Erreur interne de session.".to_string())?;
+        guard.require_vault_key(token.as_deref())?;
+        let mut store = read_disk_store(&store_path);
+        store.github_token = Some(encrypted);
+        store.updated_at = Some(Utc::now().to_rfc3339());
+        write_disk_store(&store_path, &store)?;
+    }
+
+    Ok(verification)
+}
+
+#[tauri::command]
+async fn github_clear_token(
+    token: Option<String>,
+    session: State<'_, Mutex<AppSession>>,
+) -> Result<GitHubConnectionStatus, String> {
+    let (fallback_pat, fallback_source) = {
+        let guard = session
+            .lock()
+            .map_err(|_| "Erreur interne de session.".to_string())?;
+        let vault_key = guard.require_vault_key(token.as_deref())?;
+        let mut store = read_disk_store(&guard.store_path);
+        store.github_token = None;
+        store.updated_at = Some(Utc::now().to_rfc3339());
+        write_disk_store(&guard.store_path, &store)?;
+        resolve_github_token(&store, &vault_key)
+    };
+
+    Ok(verify_github_connection(fallback_pat.as_deref(), &fallback_source).await)
+}
+
+#[tauri::command]
+async fn github_proxy(
+    token: Option<String>,
+    path: String,
+    session: State<'_, Mutex<AppSession>>,
+) -> Result<GitHubProxyResult, String> {
+    let resolved_pat = {
+        let guard = session
+            .lock()
+            .map_err(|_| "Erreur interne de session.".to_string())?;
+        let vault_key = guard.require_vault_key(token.as_deref())?;
+        let store = read_disk_store(&guard.store_path);
+        resolve_github_token(&store, &vault_key).0
+    };
+
+    proxy_github_get(&path, resolved_pat.as_deref()).await
+}
+
 fn resolve_portable_data_dir(exe_path: &std::path::Path) -> Option<std::path::PathBuf> {
     let exe_dir = exe_path.parent()?;
     let file_name = exe_path
@@ -356,6 +469,10 @@ pub fn run() {
             domain_scan,
             uptime_check,
             http_test,
+            github_status,
+            github_set_token,
+            github_clear_token,
+            github_proxy,
         ])
         .run(tauri::generate_context!())
         .expect("Erreur au démarrage de Monority Hub (Tauri v2)");

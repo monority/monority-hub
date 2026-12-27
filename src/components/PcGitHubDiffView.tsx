@@ -8,8 +8,10 @@ import {
   FolderSearch,
   GitBranch,
   HardDrive,
+  KeyRound,
   Laptop,
   Link2,
+  Lock,
   Merge,
   RefreshCw,
 } from 'lucide-react';
@@ -29,7 +31,7 @@ import {
 } from '../lib/audit';
 import { formatRelativeDate } from '../lib/github';
 import { findDuplicateProjectPairs } from '../lib/localScanner';
-import type { EnvVarEntry, RepoEntry } from '../types';
+import type { EnvVarEntry, GitHubConnectionStatus, RepoEntry } from '../types';
 
 interface PcGitHubDiffViewProps {
   projects: RepoEntry[];
@@ -38,10 +40,12 @@ interface PcGitHubDiffViewProps {
   scanningWorkspace: boolean;
   syncingIds: Set<string>;
   syncingAll: boolean;
+  githubStatus?: GitHubConnectionStatus | null;
   onSyncOne: (projectId: string) => void;
   onSyncAll: () => void;
   onQuickScanWorkspace: () => void;
   onOpenLocalScanner: (projectId?: string) => void;
+  onOpenGitHubAuth: () => void;
   onSelectProject: (projectId: string) => void;
   onLinkProjectToGitHub: (projectId: string, repoInput: string) => Promise<boolean>;
   onMergeProjects: (localSourceId: string, githubTargetId: string) => void;
@@ -79,10 +83,12 @@ export function PcGitHubDiffView({
   scanningWorkspace,
   syncingIds,
   syncingAll,
+  githubStatus,
   onSyncOne,
   onSyncAll,
   onQuickScanWorkspace,
   onOpenLocalScanner,
+  onOpenGitHubAuth,
   onSelectProject,
   onLinkProjectToGitHub,
   onMergeProjects,
@@ -233,6 +239,16 @@ export function PcGitHubDiffView({
               Scanner mon PC
             </Button>
           )}
+          <Button
+            variant="outline"
+            size="sm"
+            iconLeading={<KeyRound className="h-3.5 w-3.5" />}
+            onClick={onOpenGitHubAuth}
+          >
+            {githubStatus?.valid && githubStatus.login
+              ? `GitHub · @${githubStatus.login}`
+              : 'Token GitHub'}
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -412,6 +428,12 @@ export function PcGitHubDiffView({
                           </div>
                           {project.repo ? (
                             <div className="mt-0.5 flex items-center gap-1 text-[11px] text-[var(--mr-text-secondary)]">
+                              {project.isPrivate && (
+                                <Lock
+                                  className="h-3 w-3 shrink-0 text-[var(--mr-text-tertiary)]"
+                                  aria-label="Dépôt privé"
+                                />
+                              )}
                               <span className="font-mono">{project.repo}</span>
                               {ghUrl && (
                                 <a

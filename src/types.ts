@@ -217,6 +217,7 @@ export interface RepoEntry {
   name: string;
   category: ItemCategory;
   repo: string; // owner/repo (optional for local-only projects)
+  isPrivate?: boolean;
   releaseRepo?: string; // optional public releases repo
   npmPackage?: string; // optional npm package name
   summary: string;
@@ -291,3 +292,23 @@ export type ActiveSection =
   | 'tools'
   | 'watchlist'
   | 'github-hub';
+
+export type GitHubTokenSource = 'vault' | 'env' | 'none';
+
+export interface GitHubRateLimitInfo {
+  remaining?: number;
+  limit?: number;
+  resetAt?: string;
+}
+
+export interface GitHubConnectionStatus {
+  configured: boolean;
+  source: GitHubTokenSource;
+  valid?: boolean;
+  login?: string;
+  avatarUrl?: string;
+  rateLimitRemaining?: number;
+  rateLimitLimit?: number;
+  rateLimitResetAt?: string;
+  error?: string;
+}

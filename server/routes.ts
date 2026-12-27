@@ -16,12 +16,23 @@ import {
 import { getEnvMasterPassword, IS_PROD } from './config.ts';
 import { runFullDomainScan } from './domainScanner.ts';
 import {
+  proxyGitHubGet,
+  resolveGitHubToken,
+  sanitizeGitHubTokenInput,
+  validateGitHubApiPath,
+  verifyGitHubConnection,
+} from './githubProxy.ts';
+import {
   detectLocalWorkspaceSuggestions,
   scanLocalDirectoryOnServer,
 } from './localScanner.ts';
 import { readLimitedText, safeFetchWithRedirects } from './networkGuard.ts';
 import { getOrCreateVaultSalt, readDiskStore, writeDiskStore } from './store.ts';
-import { decryptStateEnvSecrets, encryptStateEnvSecrets } from './vaultCrypto.ts';
+import {
+  decryptStateEnvSecrets,
+  encryptStateEnvSecrets,
+  encryptStringAtRest,
+} from './vaultCrypto.ts';
 
 export function registerApiRoutes(app: Express): void {
   // Hardened response headers on all API endpoints (no caching of sensitive .env state)
@@ -330,6 +341,120 @@ export function registerApiRoutes(app: Express): void {
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'Impossible de scanner ce dossier local.',
+      });
+    }
+  });
+
+  // GitHub authentication status & API quota (never exposes the raw token)
+  app.get('/api/github/status', requireAuth, async (req, res) => {
+    const store = readDiskStore();
+    const vaultKey = getActiveVaultKey(store.vaultSalt);
+    if (!vaultKey) {
+      res.status(401).json({ error: 'Coffre verrouillé — reconnecte-toi avec ton mot de passe maître.' });
+      return;
+    }
+
+    const { token, source } = resolveGitHubToken(store, vaultKey);
+    const shouldVerify = req.query?.verify === '1' || req.query?.verify === 'true';
+    if (!shouldVerify) {
+      res.json({
+        configured: Boolean(token),
+        source,
+      });
+      return;
+    }
+
+    const status = await verifyGitHubConnection(token, source);
+    res.json(status);
+  });
+
+  // Save a write-only Personal Access Token encrypted inside DiskStore (verified first)
+  app.put('/api/github/token', requireAuth, async (req, res) => {
+    const store = readDiskStore();
+    const vaultKey = getActiveVaultKey(store.vaultSalt);
+    if (!vaultKey) {
+      res.status(401).json({ error: 'Coffre verrouillé — reconnecte-toi avec ton mot de passe maître.' });
+      return;
+    }
+
+    let cleanToken: string;
+    try {
+      cleanToken = sanitizeGitHubTokenInput(req.body?.token);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Token GitHub invalide.',
+      });
+      return;
+    }
+
+    const verification = await verifyGitHubConnection(cleanToken, 'vault');
+    if (!verification.valid) {
+      res.status(400).json({
+        error: verification.error ?? 'Token GitHub refusé par api.github.com.',
+      });
+      return;
+    }
+
+    const encryptedToken = encryptStringAtRest(cleanToken, vaultKey);
+    writeDiskStore({
+      ...store,
+      githubToken: encryptedToken,
+      updatedAt: new Date().toISOString(),
+    });
+
+    res.json(verification);
+  });
+
+  // Remove the encrypted GitHub token from the vault (falls back to GITHUB_TOKEN env var if set)
+  app.delete('/api/github/token', requireAuth, async (_req, res) => {
+    const store = readDiskStore();
+    const vaultKey = getActiveVaultKey(store.vaultSalt);
+    if (!vaultKey) {
+      res.status(401).json({ error: 'Coffre verrouillé — reconnecte-toi avec ton mot de passe maître.' });
+      return;
+    }
+
+    const { githubToken: _removed, ...restStore } = store;
+    writeDiskStore({
+      ...restStore,
+      updatedAt: new Date().toISOString(),
+    });
+
+    const fallback = resolveGitHubToken(restStore, vaultKey);
+    const status = await verifyGitHubConnection(fallback.token, fallback.source);
+    res.json(status);
+  });
+
+  // Strict read-only GitHub REST API proxy (GET only, https://api.github.com allowlisted paths)
+  app.post('/api/github/proxy', requireAuth, async (req, res) => {
+    const store = readDiskStore();
+    const vaultKey = getActiveVaultKey(store.vaultSalt);
+    if (!vaultKey) {
+      res.status(401).json({ error: 'Coffre verrouillé — reconnecte-toi avec ton mot de passe maître.' });
+      return;
+    }
+
+    const rawPath = typeof req.body?.path === 'string' ? req.body.path : '';
+    let cleanPath: string;
+    try {
+      cleanPath = validateGitHubApiPath(rawPath);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Chemin API GitHub non autorisé.',
+      });
+      return;
+    }
+
+    const { token } = resolveGitHubToken(store, vaultKey);
+    try {
+      const result = await proxyGitHubGet(cleanPath, token);
+      res.json(result);
+    } catch {
+      res.status(502).json({
+        status: 0,
+        data: null,
+        error: 'Impossible de joindre api.github.com.',
+        rateLimit: {},
       });
     }
   });

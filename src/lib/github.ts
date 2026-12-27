@@ -1,13 +1,23 @@
-import type { AppRelease, ReleaseAsset } from '../types';
+import type { AppRelease, GitHubRateLimitInfo, ReleaseAsset } from '../types';
+import { hasActiveSessionToken, proxyGitHubApi } from './apiClient';
 
 const GITHUB_API_BASE = 'https://api.github.com';
 const REPO_SLUG_REGEX = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+let rateLimitListener: ((info: GitHubRateLimitInfo) => void) | null = null;
+
+export function setGitHubRateLimitListener(
+  listener: ((info: GitHubRateLimitInfo) => void) | null
+): void {
+  rateLimitListener = listener;
+}
 
 export interface GitHubImportResult {
   repoSlug: string;
   name: string;
   description: string;
   homepage?: string;
+  isPrivate: boolean;
   stars: number;
   language?: string;
   topics: string[];
@@ -23,6 +33,7 @@ export interface GitHubImportResult {
 
 export interface GitHubSyncResult {
   repoSlug: string;
+  isPrivate: boolean;
   stars: number;
   defaultBranch: string;
   latestVersion?: string;
@@ -102,7 +113,49 @@ export function isRemoteVersionNewer(currentVersion: string, remoteVersion?: str
   return cur !== rem;
 }
 
+function mapGitHubHttpError(status: number, remaining?: number): string {
+  if (status === 401) {
+    return 'Token GitHub invalide ou expiré — vérifie-le dans Connexion GitHub.';
+  }
+  if (status === 404) {
+    return 'Dépôt introuvable ou token sans accès à ce dépôt privé.';
+  }
+  if (status === 403) {
+    if (remaining === 0) {
+      return 'Quota API GitHub atteint — vérifie la réinitialisation dans Connexion GitHub.';
+    }
+    return 'Accès refusé par GitHub (vérifie les permissions lecture du token).';
+  }
+  return `Erreur GitHub (${status}).`;
+}
+
 async function fetchGitHubJson<T>(path: string): Promise<{ data: T | null; status: number; error?: string }> {
+  // Always route through the authenticated backend proxy (Web Express or Rust Tauri) when unlocked
+  if (hasActiveSessionToken()) {
+    const proxyRes = await proxyGitHubApi<T>(path);
+    if (proxyRes.data) {
+      const { status, data, rateLimit } = proxyRes.data;
+      if (rateLimit && (rateLimit.remaining !== undefined || rateLimit.limit !== undefined)) {
+        rateLimitListener?.(rateLimit);
+      }
+      if (status >= 200 && status < 300) {
+        return { data, status };
+      }
+      return {
+        data: null,
+        status,
+        error: mapGitHubHttpError(status, rateLimit?.remaining),
+      };
+    }
+
+    return {
+      data: null,
+      status: proxyRes.status,
+      error: proxyRes.error || 'Impossible de joindre le proxy GitHub.',
+    };
+  }
+
+  // Fallback for standalone/unauthenticated contexts (e.g. unit tests)
   try {
     const response = await fetch(`${GITHUB_API_BASE}${path}`, {
       headers: {
@@ -110,24 +163,12 @@ async function fetchGitHubJson<T>(path: string): Promise<{ data: T | null; statu
       },
     });
 
-    if (response.status === 404) {
-      return { data: null, status: 404, error: 'Dépôt introuvable ou privé sur GitHub.' };
-    }
-
-    if (response.status === 403) {
-      const remaining = response.headers.get('x-ratelimit-remaining');
-      if (remaining === '0') {
-        return {
-          data: null,
-          status: 403,
-          error: 'Limite de requêtes publiques GitHub atteinte (60/heure). Réessaie dans quelques minutes.',
-        };
-      }
-      return { data: null, status: 403, error: 'Accès refusé par GitHub (dépôt privé ou protégé).' };
-    }
+    const remainingRaw = response.headers.get('x-ratelimit-remaining');
+    const remaining =
+      remainingRaw !== null && /^\d+$/.test(remainingRaw) ? Number.parseInt(remainingRaw, 10) : undefined;
 
     if (!response.ok) {
-      return { data: null, status: response.status, error: `Erreur GitHub (${response.status}).` };
+      return { data: null, status: response.status, error: mapGitHubHttpError(response.status, remaining) };
     }
 
     const data = (await response.json()) as T;
@@ -140,6 +181,7 @@ async function fetchGitHubJson<T>(path: string): Promise<{ data: T | null; statu
 interface RawGitHubRepo {
   name: string;
   full_name: string;
+  private?: boolean;
   description: string | null;
   homepage: string | null;
   stargazers_count: number;
@@ -285,6 +327,7 @@ export async function fetchGitHubRepoBundle(repoInput: string): Promise<{ data?:
       name: repoRes.data.name,
       description: repoRes.data.description?.trim() || `Dépôt GitHub ${repoRes.data.full_name}.`,
       homepage: repoRes.data.homepage?.trim() || undefined,
+      isPrivate: Boolean(repoRes.data.private),
       stars: repoRes.data.stargazers_count,
       language: repoRes.data.language || undefined,
       topics: (repoRes.data.topics ?? []).slice(0, 5),
@@ -386,6 +429,7 @@ export async function pullGitHubUpdates(
   return {
     data: {
       repoSlug: activeRepo.full_name,
+      isPrivate: Boolean(repoRes.data?.private ?? activeRepo.private),
       stars: activeRepo.stargazers_count,
       defaultBranch: activeRepo.default_branch,
       latestVersion: resolvedVersion,
@@ -416,50 +460,70 @@ export interface DiscoveredRepo {
   fullName: string;
   description: string;
   homepage?: string;
+  isPrivate: boolean;
   licenseSpdx: string;
   pushedAt?: string;
   stars: number;
 }
 
+interface RawListedGitHubRepo {
+  name: string;
+  full_name: string;
+  private?: boolean;
+  owner?: { login?: string };
+  description: string | null;
+  homepage: string | null;
+  fork: boolean;
+  archived: boolean;
+  stargazers_count: number;
+  pushed_at?: string;
+  license?: { spdx_id?: string } | null;
+}
+
 export async function fetchUserPublicRepos(
-  username: string
-): Promise<{ repos?: DiscoveredRepo[]; error?: string }> {
+  username: string,
+  options?: { authenticatedLogin?: string }
+): Promise<{ repos?: DiscoveredRepo[]; includedPrivate?: boolean; error?: string }> {
   const cleanUser = username.trim().replace(/^@/, '').replace(/^https?:\/\/(www\.)?github\.com\//i, '').split('/')[0];
   if (!cleanUser || !/^[A-Za-z0-9-]+$/.test(cleanUser)) {
     return { error: 'Nom d’utilisateur GitHub invalide.' };
   }
 
-  const res = await fetchGitHubJson<
-    Array<{
-      name: string;
-      full_name: string;
-      description: string | null;
-      homepage: string | null;
-      fork: boolean;
-      archived: boolean;
-      stargazers_count: number;
-      pushed_at?: string;
-      license?: { spdx_id?: string } | null;
-    }>
-  >(`/users/${cleanUser}/repos?per_page=100&sort=updated`);
+  const useAuthenticatedListing = Boolean(
+    options?.authenticatedLogin &&
+      options.authenticatedLogin.toLowerCase() === cleanUser.toLowerCase()
+  );
+
+  const endpoint = useAuthenticatedListing
+    ? '/user/repos?affiliation=owner,collaborator,organization_member&per_page=100&sort=updated'
+    : `/users/${cleanUser}/repos?per_page=100&sort=updated`;
+
+  const res = await fetchGitHubJson<RawListedGitHubRepo[]>(endpoint);
 
   if (res.error || !res.data) {
     return { error: res.error || `Impossible de lister les dépôts de @${cleanUser}.` };
   }
 
   const repos: DiscoveredRepo[] = res.data
-    .filter((r) => !r.fork && !r.archived)
+    .filter((r) => {
+      if (r.fork || r.archived) return false;
+      if (useAuthenticatedListing && r.owner?.login) {
+        return r.owner.login.toLowerCase() === cleanUser.toLowerCase();
+      }
+      return true;
+    })
     .map((r) => ({
       name: r.name,
       fullName: r.full_name,
       description: r.description?.trim() || `Dépôt ${r.full_name}`,
       homepage: r.homepage?.trim() || undefined,
+      isPrivate: Boolean(r.private),
       licenseSpdx:
         r.license?.spdx_id && r.license.spdx_id !== 'NOASSERTION' ? r.license.spdx_id : 'MIT',
       pushedAt: r.pushed_at,
       stars: r.stargazers_count,
     }));
 
-  return { repos };
+  return { repos, includedPrivate: useAuthenticatedListing };
 }
 
