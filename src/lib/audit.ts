@@ -7,7 +7,6 @@ import type {
   ModItem,
   RepoEntry,
   ServiceEntry,
-  ServiceProbeStatus,
   VulnerabilityInfo,
   VulnSeverity,
 } from '../types';
@@ -324,48 +323,6 @@ export async function auditVulnerabilitiesOsv(
     return { deps, vulnCount: 0, error: 'Impossible de joindre api.osv.dev.' };
   } finally {
     globalThis.clearTimeout(timer);
-  }
-}
-
-export async function probeServiceHttp(
-  rawUrl: string
-): Promise<{ status: ServiceProbeStatus; ms: number }> {
-  const safe = safeExternalUrl(rawUrl);
-  if (!safe) return { status: 'unreachable', ms: 0 };
-
-  const start = performance.now();
-  const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 6500);
-
-  try {
-    const res = await fetch(safe, {
-      method: 'HEAD',
-      mode: 'cors',
-      cache: 'no-store',
-      signal: controller.signal,
-    });
-    window.clearTimeout(timeout);
-    const ms = Math.round(performance.now() - start);
-    return { status: res.ok || res.status < 500 ? 'reachable' : 'unreachable', ms };
-  } catch {
-    // Retry in no-cors mode to distinguish CORS block from unreachable host
-    const fallbackController = new AbortController();
-    const fallbackTimeout = window.setTimeout(() => fallbackController.abort(), 5000);
-    try {
-      await fetch(safe, {
-        method: 'GET',
-        mode: 'no-cors',
-        cache: 'no-store',
-        signal: fallbackController.signal,
-      });
-      window.clearTimeout(fallbackTimeout);
-      window.clearTimeout(timeout);
-      return { status: 'opaque', ms: Math.round(performance.now() - start) };
-    } catch {
-      window.clearTimeout(fallbackTimeout);
-      window.clearTimeout(timeout);
-      return { status: 'unreachable', ms: Math.round(performance.now() - start) };
-    }
   }
 }
 

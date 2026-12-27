@@ -357,14 +357,6 @@ export async function pullGitHubUpdates(
   };
 }
 
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 o';
-  const units = ['o', 'Ko', 'Mo', 'Go'];
-  const idx = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-  const value = bytes / 1024 ** idx;
-  return `${value >= 10 || idx === 0 ? Math.round(value) : value.toFixed(1)} ${units[idx]}`;
-}
-
 export function formatRelativeDate(isoDate?: string): string {
   if (!isoDate) return 'Jamais';
   const date = new Date(isoDate);

@@ -257,42 +257,6 @@ export function scanRawLocalFiles(
   };
 }
 
-export async function scanLocalFiles(
-  files: Array<{ file: File; path: string }>
-): Promise<LocalScanResult> {
-  // Fast pre-filter + parallel text reading
-  const validItems: Array<{ file: File; cleanPath: string }> = [];
-  let skippedCount = 0;
-
-  for (const item of files) {
-    const cleanPath = (item.path || item.file.name).replace(/\\/g, '/').replace(/^\/+/, '');
-    const lastSlash = cleanPath.lastIndexOf('/');
-    const fileName = lastSlash >= 0 ? cleanPath.slice(lastSlash + 1) : cleanPath;
-
-    if (!isCandidateFileName(fileName) || shouldIgnorePath(cleanPath) || item.file.size > MAX_FILE_BYTES) {
-      skippedCount += 1;
-      continue;
-    }
-    validItems.push({ file: item.file, cleanPath });
-  }
-
-  const rawFiles = (
-    await Promise.all(
-      validItems.map(async ({ file, cleanPath }) => {
-        try {
-          const content = await file.text();
-          return { path: cleanPath, content };
-        } catch {
-          skippedCount += 1;
-          return null;
-        }
-      })
-    )
-  ).filter((x): x is { path: string; content: string } => x !== null);
-
-  return scanRawLocalFiles(rawFiles, { skippedCount });
-}
-
 /**
  * Automatically detects whether browser-selected/dropped files represent ONE project
  * or a parent workspace folder (e.g. projects/monority-hub, projects/gym-empire, ...).

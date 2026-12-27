@@ -15,10 +15,6 @@ export function setSessionToken(token: string | null): void {
   inMemoryBearerToken = token;
 }
 
-export function getSessionToken(): string | null {
-  return inMemoryBearerToken;
-}
-
 export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
 }
