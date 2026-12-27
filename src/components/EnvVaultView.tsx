@@ -10,16 +10,27 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
+import { Badge, type BadgeTone } from '@monority/ui/badge';
 import { Button } from '@monority/ui/button';
 import { Card } from '@monority/ui/card';
 import { Checkbox } from '@monority/ui/checkbox';
 import { CopyButton } from '@monority/ui/copy-button';
 import { EmptyState } from '@monority/ui/empty-state';
+import { IconButton } from '@monority/ui/icon-button';
 import { Input } from '@monority/ui/input';
+import {
+  PageHeader,
+  PageHeaderActions,
+  PageHeaderDescription,
+  PageHeaderMain,
+  PageHeaderTitle,
+} from '@monority/ui/page-header';
+import { Progress } from '@monority/ui/progress';
 import { SearchField } from '@monority/ui/search-field';
 import { SegmentedControl } from '@monority/ui/segmented-control';
 import { Select } from '@monority/ui/select';
 import { Textarea } from '@monority/ui/textarea';
+import { Tooltip } from '@monority/ui/tooltip';
 import {
   formatEnvExport,
   isLikelySecretKey,
@@ -43,6 +54,13 @@ interface EnvVaultViewProps {
 const SCOPES: EnvScope[] = ['local', 'dev', 'staging', 'prod'];
 
 const SCOPE_OPTIONS = SCOPES.map((s) => ({ value: s, label: s }));
+
+const SCOPE_TONES: Record<EnvScope, BadgeTone> = {
+  local: 'neutral',
+  dev: 'info',
+  staging: 'warning',
+  prod: 'danger',
+};
 
 export function EnvVaultView({
   projects,
@@ -167,6 +185,11 @@ export function EnvVaultView({
     [envVars]
   );
 
+  const configuredCount = useMemo(
+    () => envVars.filter((e) => e.configured).length,
+    [envVars]
+  );
+
   const toggleReveal = (id: string) => {
     setRevealedIds((prev) => {
       const next = new Set(prev);
@@ -188,7 +211,12 @@ export function EnvVaultView({
     onSetEnvVars(envVars.filter((e) => e.id !== id));
   };
 
-  const handleQuickAddScope = (projectId: string, key: string, scope: EnvScope, isSecret: boolean) => {
+  const handleQuickAddScope = (
+    projectId: string,
+    key: string,
+    scope: EnvScope,
+    isSecret: boolean
+  ) => {
     const newEntry: EnvVarEntry = {
       id: createUniqueId(`env-${projectId}-${scope}-${key}`),
       projectId,
@@ -259,27 +287,15 @@ export function EnvVaultView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="font-display text-2xl font-semibold tracking-tight text-[var(--mr-text-primary)]">
-            Coffre .env & Diff multi-environnements
-          </h1>
-          <p className="mt-1 text-sm text-[var(--mr-text-secondary)]">
+      <PageHeader>
+        <PageHeaderMain>
+          <PageHeaderTitle>Coffre .env &amp; Diff multi-environnements</PageHeaderTitle>
+          <PageHeaderDescription>
             Chiffrement AES-256-GCM sur le serveur local, masquage des secrets et comparaison local / dev / staging / prod.
-          </p>
-        </div>
+          </PageHeaderDescription>
+        </PageHeaderMain>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <SegmentedControl
-            size="sm"
-            value={viewMode}
-            onValueChange={(v) => setViewMode(v as 'list' | 'diff')}
-            options={[
-              { value: 'list', label: `Variables (${envVars.length})` },
-              { value: 'diff', label: 'Matrice Diff .env' },
-            ]}
-          />
-
+        <PageHeaderActions>
           <Button
             variant="outline"
             size="sm"
@@ -317,7 +333,7 @@ export function EnvVaultView({
             iconLeading={<ArrowLeftRight className="h-3.5 w-3.5" />}
             onClick={onOpenVaultMigration}
           >
-            Migrer Web ↔ Desktop
+            Web ↔ Desktop
           </Button>
 
           <Button
@@ -326,7 +342,7 @@ export function EnvVaultView({
             iconLeading={<Download className="h-3.5 w-3.5" />}
             onClick={handleExportTemplate}
           >
-            Exporter .env.example
+            .env.example
           </Button>
 
           <Button
@@ -337,8 +353,43 @@ export function EnvVaultView({
           >
             Ajouter clé
           </Button>
-        </div>
-      </div>
+        </PageHeaderActions>
+      </PageHeader>
+
+      {/* Vault completion summary strip */}
+      {envVars.length > 0 && (
+        <Card padding="sm">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-medium text-[var(--mr-text-primary)]">
+                Couverture du coffre
+              </span>
+              <span className="font-mono tabular-nums text-[var(--mr-text-secondary)]">
+                {configuredCount}/{envVars.length} configurées
+              </span>
+              {missingRequiredCount > 0 ? (
+                <Badge size="sm" tone="danger" dot>
+                  {missingRequiredCount} requise{missingRequiredCount > 1 ? 's' : ''} manquante
+                  {missingRequiredCount > 1 ? 's' : ''}
+                </Badge>
+              ) : (
+                <Badge size="sm" tone="success" dot>
+                  Toutes les clés requises sont prêtes
+                </Badge>
+              )}
+            </div>
+            <div className="w-full sm:w-56">
+              <Progress
+                value={configuredCount}
+                max={envVars.length}
+                tone={missingRequiredCount > 0 ? 'warning' : 'success'}
+                showValue
+                aria-label="Pourcentage de variables configurées"
+              />
+            </div>
+          </div>
+        </Card>
+      )}
 
       {/* Add single key panel */}
       {panelMode === 'add' && (
@@ -486,11 +537,21 @@ export function EnvVaultView({
         </Card>
       )}
 
-      {/* Filter bar */}
+      {/* Filter & View Mode bar */}
       <Card padding="sm">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-1 flex-wrap items-center gap-2">
-            <div className="min-w-[200px] flex-1 sm:max-w-xs">
+            <SegmentedControl
+              size="sm"
+              value={viewMode}
+              onValueChange={(v) => setViewMode(v as 'list' | 'diff')}
+              options={[
+                { value: 'list', label: `Variables (${envVars.length})` },
+                { value: 'diff', label: 'Matrice Diff' },
+              ]}
+            />
+
+            <div className="min-w-[180px] flex-1 sm:max-w-xs">
               <SearchField
                 size="sm"
                 value={search}
@@ -528,7 +589,7 @@ export function EnvVaultView({
             onChange={(e) => setOnlyMissing(e.target.checked)}
             label={
               viewMode === 'diff'
-                ? 'Afficher uniquement les écarts'
+                ? 'Uniquement les écarts'
                 : `Manquantes requises (${missingRequiredCount})`
             }
           />
@@ -539,27 +600,29 @@ export function EnvVaultView({
       {viewMode === 'list' && (
         <Card padding="none" className="overflow-hidden">
           {filtered.length === 0 ? (
-            <EmptyState
-              icon={<KeyRound className="h-5 w-5" />}
-              title="Aucune variable .env correspondante"
-              description="Scanne un dossier local, importe un .env ou ajoute une clé manuellement."
-              action={
-                <Button
-                  variant="outline"
-                  size="sm"
-                  iconLeading={<FolderSearch className="h-3.5 w-3.5" />}
-                  onClick={() => onOpenLocalScanner()}
-                >
-                  Scanner un dossier PC
-                </Button>
-              }
-            />
+            <div className="p-6">
+              <EmptyState
+                icon={<KeyRound className="h-5 w-5" />}
+                title="Aucune variable .env correspondante"
+                description="Scanne un dossier local, importe un .env ou ajoute une clé manuellement."
+                action={
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    iconLeading={<FolderSearch className="h-3.5 w-3.5" />}
+                    onClick={() => onOpenLocalScanner()}
+                  >
+                    Scanner un dossier PC
+                  </Button>
+                }
+              />
+            </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)] text-[var(--mr-text-tertiary)]">
                   <tr>
-                    <th className="px-4 py-2.5 font-medium">Clé & projet</th>
+                    <th className="px-4 py-2.5 font-medium">Clé &amp; projet</th>
                     <th className="px-4 py-2.5 font-medium">Env</th>
                     <th className="px-4 py-2.5 font-medium">Valeur (chiffrée)</th>
                     <th className="px-4 py-2.5 font-medium">État</th>
@@ -571,18 +634,27 @@ export function EnvVaultView({
                     const revealed = revealedIds.has(entry.id) || !entry.isSecret;
                     const proj = projectMap.get(entry.projectId);
                     return (
-                      <tr key={entry.id} className="hover:bg-[var(--mr-bg-sunken)]">
+                      <tr key={entry.id} className="hover:bg-[var(--mr-bg-sunken)]/60">
                         <td className="px-4 py-2.5">
-                          <p className="font-mono font-medium text-[var(--mr-text-primary)]">
-                            {entry.key}
-                          </p>
-                          <p className="text-[11px] text-[var(--mr-text-tertiary)]">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono font-medium text-[var(--mr-text-primary)]">
+                              {entry.key}
+                            </span>
+                            {entry.isSecret && (
+                              <Badge size="sm" variant="outline" tone="neutral">
+                                Secret
+                              </Badge>
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-[var(--mr-text-tertiary)]">
                             {proj?.name ?? entry.projectId}
                             {entry.note ? ` · ${entry.note}` : ''}
                           </p>
                         </td>
-                        <td className="px-4 py-2.5 font-mono text-[var(--mr-text-secondary)]">
-                          {entry.scope}
+                        <td className="px-4 py-2.5">
+                          <Badge size="sm" tone={SCOPE_TONES[entry.scope]}>
+                            {entry.scope}
+                          </Badge>
                         </td>
                         <td className="px-4 py-2.5">
                           <input
@@ -604,39 +676,45 @@ export function EnvVaultView({
                             onClick={() =>
                               handleUpdateVar(entry.id, { configured: !entry.configured })
                             }
-                            className={`whitespace-nowrap font-medium ${
-                              entry.configured
-                                ? 'text-emerald-600 dark:text-emerald-400'
-                                : entry.required
-                                  ? 'text-rose-600 dark:text-rose-400'
-                                  : 'text-[var(--mr-text-tertiary)]'
-                            }`}
+                            className="cursor-pointer text-left"
+                            title="Cliquer pour basculer l’état configuré"
                           >
-                            {entry.configured
-                              ? 'Configurée'
-                              : entry.required
-                                ? 'Manquante'
-                                : 'Vide'}
+                            <Badge
+                              size="sm"
+                              dot
+                              tone={
+                                entry.configured
+                                  ? 'success'
+                                  : entry.required
+                                    ? 'danger'
+                                    : 'neutral'
+                              }
+                            >
+                              {entry.configured
+                                ? 'Configurée'
+                                : entry.required
+                                  ? 'Manquante'
+                                  : 'Vide'}
+                            </Badge>
                           </button>
                         </td>
                         <td className="px-4 py-2.5 text-right">
                           <div className="inline-flex items-center gap-1">
                             {entry.isSecret && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                iconOnly
-                                aria-label={revealed ? 'Masquer' : 'Afficher'}
-                                title={revealed ? 'Masquer' : 'Afficher'}
-                                onClick={() => toggleReveal(entry.id)}
-                                iconLeading={
-                                  revealed ? (
+                              <Tooltip content={revealed ? 'Masquer la valeur' : 'Afficher la valeur'}>
+                                <IconButton
+                                  variant="ghost"
+                                  size="sm"
+                                  label={revealed ? 'Masquer' : 'Afficher'}
+                                  onClick={() => toggleReveal(entry.id)}
+                                >
+                                  {revealed ? (
                                     <EyeOff className="h-3.5 w-3.5" />
                                   ) : (
                                     <Eye className="h-3.5 w-3.5" />
-                                  )
-                                }
-                              />
+                                  )}
+                                </IconButton>
+                              </Tooltip>
                             )}
                             <CopyButton
                               value={`${entry.key}=${entry.value}`}
@@ -645,16 +723,17 @@ export function EnvVaultView({
                               size="sm"
                               variant="ghost"
                             />
-                            <Button
-                              variant="ghost"
-                              tone="danger"
-                              size="sm"
-                              iconOnly
-                              aria-label="Supprimer"
-                              title="Supprimer"
-                              onClick={() => handleDeleteVar(entry.id)}
-                              iconLeading={<Trash2 className="h-3.5 w-3.5" />}
-                            />
+                            <Tooltip content="Supprimer cette clé">
+                              <IconButton
+                                variant="ghost"
+                                tone="danger"
+                                size="sm"
+                                label="Supprimer"
+                                onClick={() => handleDeleteVar(entry.id)}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </IconButton>
+                            </Tooltip>
                           </div>
                         </td>
                       </tr>
@@ -671,17 +750,19 @@ export function EnvVaultView({
       {viewMode === 'diff' && (
         <Card padding="none" className="overflow-hidden">
           {diffRows.length === 0 ? (
-            <EmptyState
-              icon={<KeyRound className="h-5 w-5" />}
-              title="Aucun écart détecté"
-              description="Toutes les variables filtrées sont alignées entre les environnements."
-            />
+            <div className="p-6">
+              <EmptyState
+                icon={<KeyRound className="h-5 w-5" />}
+                title="Aucun écart détecté"
+                description="Toutes les variables filtrées sont alignées entre les environnements."
+              />
+            </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)] text-[var(--mr-text-tertiary)]">
                   <tr>
-                    <th className="px-4 py-2.5 font-medium">Variable & Projet</th>
+                    <th className="px-4 py-2.5 font-medium">Variable &amp; Projet</th>
                     {SCOPES.map((s) => (
                       <th key={s} className="px-4 py-2.5 font-mono font-medium">
                         {s}
@@ -695,15 +776,19 @@ export function EnvVaultView({
                     return (
                       <tr
                         key={`${row.projectId}-${row.key}`}
-                        className="hover:bg-[var(--mr-bg-sunken)]"
+                        className="hover:bg-[var(--mr-bg-sunken)]/60"
                       >
                         <td className="px-4 py-2.5">
-                          <p className="font-mono font-medium text-[var(--mr-text-primary)]">
-                            {row.key}
-                          </p>
-                          <p className="text-[11px] text-[var(--mr-text-tertiary)]">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono font-medium text-[var(--mr-text-primary)]">
+                              {row.key}
+                            </span>
+                            <Badge size="sm" tone={row.hasDrift ? 'warning' : 'success'}>
+                              {row.hasDrift ? 'Écart' : 'Alignée'}
+                            </Badge>
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-[var(--mr-text-tertiary)]">
                             {proj?.name ?? row.projectId}
-                            {row.hasDrift ? ' · Écart entre environnements' : ' · Alignée'}
                           </p>
                         </td>
                         {SCOPES.map((scope) => {
@@ -730,23 +815,25 @@ export function EnvVaultView({
                           }
                           return (
                             <td key={scope} className="px-4 py-2.5">
-                              <span
-                                className={`font-medium ${
+                              <Badge
+                                size="sm"
+                                tone={
                                   cell.configured
-                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    ? 'success'
                                     : cell.required
-                                      ? 'text-rose-600 dark:text-rose-400'
-                                      : 'text-amber-600 dark:text-amber-400'
-                                }`}
+                                      ? 'danger'
+                                      : 'warning'
+                                }
                               >
                                 {cell.configured
                                   ? cell.isSecret
                                     ? 'Définie (secret)'
-                                    : cell.value.slice(0, 22) + (cell.value.length > 22 ? '…' : '')
+                                    : cell.value.slice(0, 20) +
+                                      (cell.value.length > 20 ? '…' : '')
                                   : cell.required
                                     ? 'Manquante'
                                     : 'Vide'}
-                              </span>
+                              </Badge>
                             </td>
                           );
                         })}

@@ -7,15 +7,26 @@ import {
   Scale,
   Terminal,
 } from 'lucide-react';
+import { Badge } from '@monority/ui/badge';
 import { Button } from '@monority/ui/button';
 import { Callout } from '@monority/ui/callout';
 import { Card } from '@monority/ui/card';
 import { Checkbox } from '@monority/ui/checkbox';
 import { CopyButton } from '@monority/ui/copy-button';
+import { Divider } from '@monority/ui/divider';
+import { IconButton } from '@monority/ui/icon-button';
 import { Input } from '@monority/ui/input';
+import {
+  PageHeader,
+  PageHeaderActions,
+  PageHeaderDescription,
+  PageHeaderMain,
+  PageHeaderTitle,
+} from '@monority/ui/page-header';
 import { SegmentedControl } from '@monority/ui/segmented-control';
 import { Tabs } from '@monority/ui/tabs';
 import { Textarea } from '@monority/ui/textarea';
+import { Tooltip } from '@monority/ui/tooltip';
 import { MarkdownView } from './MarkdownView';
 import { generateRepositoryFiles } from '../lib/repoGenerator';
 import type { GeneratedRepoFile, HubRepoConfig, RepoEntry } from '../types';
@@ -99,27 +110,34 @@ git push -u origin main`;
 
   return (
     <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-[var(--mr-text-primary)]">
-            Export Hub GitHub
-          </h1>
-          <p className="mt-1 text-sm text-[var(--mr-text-secondary)]">
-            Génère ton dépôt <span className="font-mono text-xs">{repoSlug}</span> prêt à pousser ({files.length} fichiers · {entries.length} projets).
-          </p>
-        </div>
+      <PageHeader>
+        <PageHeaderMain>
+          <div className="flex flex-wrap items-center gap-2">
+            <PageHeaderTitle>Export Hub GitHub</PageHeaderTitle>
+            <Badge size="sm" tone="neutral">
+              {files.length} fichiers
+            </Badge>
+            <Badge size="sm" tone="info">
+              {entries.length} projets
+            </Badge>
+          </div>
+          <PageHeaderDescription>
+            Génère ton dépôt <span className="font-mono text-xs">{repoSlug}</span> prêt à pousser avec documentation, licences et workflow de sync.
+          </PageHeaderDescription>
+        </PageHeaderMain>
 
-        <Button
-          variant="primary"
-          size="sm"
-          loading={exportingZip}
-          iconLeading={<Download className="h-3.5 w-3.5" />}
-          onClick={onDownloadZip}
-        >
-          {exportingZip ? 'Création de l’archive…' : 'Télécharger le dépôt (.zip)'}
-        </Button>
-      </div>
+        <PageHeaderActions>
+          <Button
+            variant="primary"
+            size="sm"
+            loading={exportingZip}
+            iconLeading={<Download className="h-3.5 w-3.5" />}
+            onClick={onDownloadZip}
+          >
+            {exportingZip ? 'Création de l’archive…' : 'Télécharger le dépôt (.zip)'}
+          </Button>
+        </PageHeaderActions>
+      </PageHeader>
 
       {/* 3 Clear Ergonomic Tabs */}
       <Tabs
@@ -213,15 +231,16 @@ git push -u origin main`;
                   variant="outline"
                 />
 
-                <Button
-                  size="sm"
-                  variant="outline"
-                  iconOnly
-                  onClick={handleDownloadCurrentFile}
-                  aria-label="Télécharger ce fichier"
-                  title="Télécharger ce fichier"
-                  iconLeading={<Download className="h-3.5 w-3.5" />}
-                />
+                <Tooltip content="Télécharger ce fichier">
+                  <IconButton
+                    size="sm"
+                    variant="outline"
+                    onClick={handleDownloadCurrentFile}
+                    label="Télécharger ce fichier"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                  </IconButton>
+                </Tooltip>
               </div>
             </div>
 
@@ -287,7 +306,7 @@ git push -u origin main`;
       )}
 
       {subTab === 'config' && (
-        <Card padding="lg" className="max-w-2xl">
+        <Card padding="lg" className="max-w-2xl space-y-4">
           <div>
             <h2 className="font-display text-base font-semibold text-[var(--mr-text-primary)]">
               Paramètres du dépôt exporté
@@ -324,7 +343,9 @@ git push -u origin main`;
             />
           </div>
 
-          <div className="space-y-2.5 border-t border-[var(--mr-border-subtle)] pt-4">
+          <Divider />
+
+          <div className="space-y-2.5">
             <p className="text-xs font-medium text-[var(--mr-text-primary)]">
               Automatisation GitHub Actions
             </p>
@@ -373,7 +394,7 @@ git push -u origin main`;
             onAction={onDownloadZip}
           />
 
-          <Card padding="lg">
+          <Card padding="lg" className="space-y-3">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <Terminal className="h-4 w-4 text-[var(--mr-text-secondary)]" />

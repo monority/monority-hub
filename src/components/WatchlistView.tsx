@@ -1,11 +1,21 @@
 import { useMemo, useState } from 'react';
 import { Bell, Plus, Trash2 } from 'lucide-react';
+import { Badge, type BadgeTone } from '@monority/ui/badge';
 import { Button } from '@monority/ui/button';
 import { Card } from '@monority/ui/card';
 import { Checkbox } from '@monority/ui/checkbox';
 import { EmptyState } from '@monority/ui/empty-state';
+import { IconButton } from '@monority/ui/icon-button';
 import { Input } from '@monority/ui/input';
+import {
+  PageHeader,
+  PageHeaderActions,
+  PageHeaderDescription,
+  PageHeaderMain,
+  PageHeaderTitle,
+} from '@monority/ui/page-header';
 import { Select } from '@monority/ui/select';
+import { Tooltip } from '@monority/ui/tooltip';
 import { daysUntil } from '../lib/audit';
 import type { RepoEntry, WatchItem } from '../types';
 
@@ -25,7 +35,21 @@ const KIND_LABELS: Record<WatchItem['kind'], string> = {
   task: 'Tâche',
 };
 
-export function WatchlistView({ items, projects, onAdd, onToggle, onDelete }: WatchlistViewProps) {
+const KIND_TONES: Record<WatchItem['kind'], BadgeTone> = {
+  token: 'warning',
+  domain: 'info',
+  release: 'accent',
+  dependency: 'neutral',
+  task: 'neutral',
+};
+
+export function WatchlistView({
+  items,
+  projects,
+  onAdd,
+  onToggle,
+  onDelete,
+}: WatchlistViewProps) {
   const [title, setTitle] = useState('');
   const [kind, setKind] = useState<WatchItem['kind']>('token');
   const [projectId, setProjectId] = useState<string>('');
@@ -65,22 +89,22 @@ export function WatchlistView({ items, projects, onAdd, onToggle, onDelete }: Wa
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-        <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-[var(--mr-text-primary)]">
-            Veille & Rappels
-          </h1>
-          <p className="mt-1 text-sm text-[var(--mr-text-secondary)]">
+      <PageHeader>
+        <PageHeaderMain>
+          <PageHeaderTitle>Veille &amp; Rappels</PageHeaderTitle>
+          <PageHeaderDescription>
             Expirations de tokens GitHub/npm, noms de domaine, releases à pousser et vérifications récurrentes.
-          </p>
-        </div>
-        <Checkbox
-          size="sm"
-          checked={showDone}
-          onChange={(e) => setShowDone(e.target.checked)}
-          label="Afficher les éléments terminés"
-        />
-      </div>
+          </PageHeaderDescription>
+        </PageHeaderMain>
+        <PageHeaderActions>
+          <Checkbox
+            size="sm"
+            checked={showDone}
+            onChange={(e) => setShowDone(e.target.checked)}
+            label="Afficher les éléments terminés"
+          />
+        </PageHeaderActions>
+      </PageHeader>
 
       {/* Add Form */}
       <Card padding="md">
@@ -165,17 +189,17 @@ export function WatchlistView({ items, projects, onAdd, onToggle, onDelete }: Wa
                     : days === 0
                       ? 'Aujourd’hui'
                       : `Dans ${days} j · ${item.dueDate}`;
-              const dueColor =
+              const dueTone: BadgeTone =
                 days !== null && days <= 7
-                  ? 'font-medium text-rose-600 dark:text-rose-400'
+                  ? 'danger'
                   : days !== null && days <= 30
-                    ? 'font-medium text-amber-600 dark:text-amber-400'
-                    : 'text-[var(--mr-text-secondary)]';
+                    ? 'warning'
+                    : 'neutral';
 
               return (
                 <li
                   key={item.id}
-                  className={`flex items-start justify-between gap-4 px-5 py-3.5 ${
+                  className={`flex items-start justify-between gap-4 px-5 py-3.5 transition-colors hover:bg-[var(--mr-bg-sunken)]/60 ${
                     item.done ? 'opacity-60' : ''
                   }`}
                 >
@@ -187,48 +211,50 @@ export function WatchlistView({ items, projects, onAdd, onToggle, onDelete }: Wa
                       aria-label={`Terminer ${item.title}`}
                     />
                     <div className="min-w-0">
-                      <p
-                        className={`text-sm font-medium ${
-                          item.done
-                            ? 'text-[var(--mr-text-tertiary)] line-through'
-                            : 'text-[var(--mr-text-primary)]'
-                        }`}
-                      >
-                        {item.title}
-                      </p>
-                      <p className="mt-0.5 text-xs text-[var(--mr-text-secondary)]">
-                        <span>{KIND_LABELS[item.kind]}</span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`text-sm font-medium ${
+                            item.done
+                              ? 'text-[var(--mr-text-tertiary)] line-through'
+                              : 'text-[var(--mr-text-primary)]'
+                          }`}
+                        >
+                          {item.title}
+                        </span>
+                        <Badge size="sm" tone={KIND_TONES[item.kind]}>
+                          {KIND_LABELS[item.kind]}
+                        </Badge>
                         {item.projectId && projectMap.get(item.projectId) && (
-                          <>
-                            <span aria-hidden="true"> · </span>
-                            <span>{projectMap.get(item.projectId)}</span>
-                          </>
+                          <Badge size="sm" variant="outline" tone="neutral">
+                            {projectMap.get(item.projectId)}
+                          </Badge>
                         )}
-                        {item.notes && (
-                          <>
-                            <span aria-hidden="true"> · </span>
-                            <span>{item.notes}</span>
-                          </>
-                        )}
-                      </p>
+                      </div>
+                      {item.notes && (
+                        <p className="mt-1 text-xs text-[var(--mr-text-secondary)]">
+                          {item.notes}
+                        </p>
+                      )}
                     </div>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-3">
+                  <div className="flex shrink-0 items-center gap-2">
                     {dueLabel && (
-                      <span className={`whitespace-nowrap font-mono text-xs tabular-nums ${dueColor}`}>
+                      <Badge size="sm" dot={!item.done} tone={item.done ? 'neutral' : dueTone}>
                         {dueLabel}
-                      </span>
+                      </Badge>
                     )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      tone="danger"
-                      iconOnly
-                      onClick={() => onDelete(item.id)}
-                      aria-label={`Supprimer ${item.title}`}
-                      iconLeading={<Trash2 className="h-3.5 w-3.5" />}
-                    />
+                    <Tooltip content={`Supprimer ${item.title}`}>
+                      <IconButton
+                        size="sm"
+                        variant="ghost"
+                        tone="danger"
+                        onClick={() => onDelete(item.id)}
+                        label={`Supprimer ${item.title}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </IconButton>
+                    </Tooltip>
                   </div>
                 </li>
               );

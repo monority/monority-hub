@@ -25,6 +25,7 @@ import { createUniqueId } from '../lib/id';
 import {
   matchLocalProjectForGitHubRepo,
   matchProjectForScan,
+  parseCargoTomlDeps,
   scanRawLocalFiles,
   type LocalScanResult,
 } from '../lib/localScanner';
@@ -311,14 +312,43 @@ export function useHubSync({
     let detectedVersion: string | undefined;
 
     if (project.repo) {
-      const pkgRes = await fetchGitHubFileText(project.repo, 'package.json');
+      const [pkgRes, rootCargoRes, tauriCargoRes] = await Promise.all([
+        fetchGitHubFileText(project.repo, 'package.json'),
+        fetchGitHubFileText(project.repo, 'Cargo.toml'),
+        fetchGitHubFileText(project.repo, 'src-tauri/Cargo.toml'),
+      ]);
+
+      let nextNpm = baseDeps.filter((d) => (d.ecosystem ?? 'npm') === 'npm');
+      let nextCargo = baseDeps.filter((d) => d.ecosystem === 'crates.io');
+      let foundRemoteManifest = false;
+
       if (pkgRes.text) {
         const parsed = parsePackageJsonDeps(pkgRes.text);
         if (!parsed.error) {
-          const existingCargo = baseDeps.filter((d) => d.ecosystem === 'crates.io');
-          baseDeps = [...parsed.deps, ...existingCargo];
+          nextNpm = parsed.deps;
           detectedVersion = parsed.version;
+          foundRemoteManifest = true;
         }
+      }
+
+      const cargoTexts = [rootCargoRes.text, tauriCargoRes.text].filter(
+        (t): t is string => typeof t === 'string' && t.length > 0
+      );
+      if (cargoTexts.length > 0) {
+        const parsedCargoMap = new Map<string, DependencyCheck>();
+        for (const text of cargoTexts) {
+          const parsedCargo = parseCargoTomlDeps(text);
+          if (!detectedVersion && parsedCargo.version) detectedVersion = parsedCargo.version;
+          for (const dep of parsedCargo.deps) {
+            parsedCargoMap.set(`${dep.section}::${dep.name}`, dep);
+          }
+        }
+        nextCargo = Array.from(parsedCargoMap.values());
+        foundRemoteManifest = true;
+      }
+
+      if (foundRemoteManifest) {
+        baseDeps = [...nextNpm, ...nextCargo];
       } else if (baseDeps.length === 0) {
         return {
           ok: false,
@@ -327,8 +357,8 @@ export function useHubSync({
           total: 0,
           error:
             pkgRes.error?.includes('privé') || pkgRes.error?.includes('introuvable')
-              ? 'Dépôt privé ou sans package.json public — utilise "Scanner un dossier" pour l’auditer localement.'
-              : pkgRes.error || 'package.json introuvable.',
+              ? 'Aucun package.json / Cargo.toml accessible — connecte GitHub ou scanne le dossier PC.'
+              : pkgRes.error || 'package.json / Cargo.toml introuvable.',
         };
       }
     }
@@ -337,8 +367,8 @@ export function useHubSync({
       return { ok: false, outdated: 0, vulns: 0, total: 0, error: 'Aucune dépendance à auditer.' };
     }
 
-    const withNpm = await auditDependenciesAgainstNpm(baseDeps);
-    const osvRes = await auditVulnerabilitiesOsv(withNpm);
+    const withRegistry = await auditDependenciesAgainstNpm(baseDeps);
+    const osvRes = await auditVulnerabilitiesOsv(withRegistry);
 
     const outdated = osvRes.deps.filter(
       (d) => d.updateKind === 'major' || d.updateKind === 'minor' || d.updateKind === 'patch'
@@ -1034,7 +1064,6 @@ export function useHubSync({
     );
 
     // Refresh visibility flag (isPrivate) and pushedAt on already-tracked repos
-    let visibilityUpdatedCount = 0;
     const existingSlugs = new Set(
       projects
         .map((p) => parseGitHubRepo(p.repo)?.toLowerCase() || p.repo.toLowerCase())
@@ -1048,22 +1077,32 @@ export function useHubSync({
     );
 
     if (discovered.length === 0) {
-      setProjects((prev) =>
-        prev.map((p) => {
-          const slug = parseGitHubRepo(p.repo)?.toLowerCase() || p.repo.toLowerCase();
-          const match = slug ? discoveredBySlug.get(slug) : undefined;
-          if (!match) return p;
-          if (p.isPrivate !== match.isPrivate || (match.pushedAt && p.pushedAt !== match.pushedAt)) {
-            visibilityUpdatedCount += 1;
-            return {
-              ...p,
-              isPrivate: match.isPrivate,
-              pushedAt: match.pushedAt || p.pushedAt,
-            };
-          }
-          return p;
-        })
-      );
+      const visibilityUpdatedCount = projects.filter((p) => {
+        const slug = parseGitHubRepo(p.repo)?.toLowerCase() || p.repo.toLowerCase();
+        const match = slug ? discoveredBySlug.get(slug) : undefined;
+        return Boolean(
+          match && (p.isPrivate !== match.isPrivate || (match.pushedAt && p.pushedAt !== match.pushedAt))
+        );
+      }).length;
+
+      if (visibilityUpdatedCount > 0) {
+        setProjects((prev) =>
+          prev.map((p) => {
+            const slug = parseGitHubRepo(p.repo)?.toLowerCase() || p.repo.toLowerCase();
+            const match = slug ? discoveredBySlug.get(slug) : undefined;
+            if (!match) return p;
+            if (p.isPrivate !== match.isPrivate || (match.pushedAt && p.pushedAt !== match.pushedAt)) {
+              return {
+                ...p,
+                isPrivate: match.isPrivate,
+                pushedAt: match.pushedAt || p.pushedAt,
+              };
+            }
+            return p;
+          })
+        );
+      }
+
       const scopeText = res.includedPrivate ? 'publics et privés' : 'publics';
       setFeedback({
         tone: 'neutral',

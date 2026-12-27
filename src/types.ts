@@ -97,7 +97,7 @@ export interface WatchItem {
   notes?: string;
 }
 
-export type ServiceKind = 'domain' | 'web_app' | 'local_port' | 'docker' | 'database';
+export type ServiceKind = 'domain' | 'web_app' | 'api' | 'local_port' | 'docker' | 'database';
 
 export type ServiceProbeStatus = 'reachable' | 'opaque' | 'unreachable' | 'unchecked';
 

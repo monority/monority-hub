@@ -1,19 +1,21 @@
 import { useState } from 'react';
 import { Check, Palette } from 'lucide-react';
 import { Button } from '@monority/ui/button';
+import { Divider } from '@monority/ui/divider';
 import { useTheme } from '@monority/ui/hooks';
 import { Popover } from '@monority/ui/popover';
+import { SegmentedControl } from '@monority/ui/segmented-control';
 
 const THEME_OPTIONS = [
-  { id: 'light', label: 'Light', hint: 'Clair neutre', bg: '#ffffff', fg: '#18181b', accent: '#2563eb' },
-  { id: 'sand', label: 'Sand', hint: 'Papier chaud', bg: '#f6f2ea', fg: '#27231e', accent: '#b45309' },
-  { id: 'dark', label: 'Dark', hint: 'Sombre standard', bg: '#111113', fg: '#f4f4f5', accent: '#3b82f6' },
-  { id: 'slate', label: 'Slate', hint: 'Ardoise froide', bg: '#0f172a', fg: '#f1f5f9', accent: '#38bdf8' },
-  { id: 'night', label: 'Night', hint: 'Nuit profonde', bg: '#16161e', fg: '#e2e8f0', accent: '#818cf8' },
-  { id: 'copper', label: 'Copper', hint: 'Sombre chaud', bg: '#171311', fg: '#f5efe8', accent: '#d97706' },
-  { id: 'oled', label: 'OLED', hint: 'Noir pur #000', bg: '#000000', fg: '#ffffff', accent: '#3b82f6' },
-  { id: 'high-contrast', label: 'Contraste', hint: 'Contraste élevé', bg: '#050505', fg: '#ffffff', accent: '#facc15' },
-  { id: 'system', label: 'Système', hint: 'Suit l’OS', bg: 'linear-gradient(135deg,#fff 50%,#111113 50%)', fg: '#71717a', accent: '#3b82f6' },
+  { id: 'light', label: 'Light', bg: '#ffffff' },
+  { id: 'sand', label: 'Sand', bg: '#f6f2ea' },
+  { id: 'dark', label: 'Dark', bg: '#111113' },
+  { id: 'slate', label: 'Slate', bg: '#0f172a' },
+  { id: 'night', label: 'Night', bg: '#16161e' },
+  { id: 'copper', label: 'Copper', bg: '#171311' },
+  { id: 'oled', label: 'OLED', bg: '#000000' },
+  { id: 'high-contrast', label: 'Contraste', bg: '#050505' },
+  { id: 'system', label: 'Système', bg: 'linear-gradient(135deg,#fff 50%,#111113 50%)' },
 ] as const;
 
 const ACCENT_OPTIONS = [
@@ -33,7 +35,7 @@ interface ThemePickerProps {
 }
 
 export function ThemePicker({ compact = false }: ThemePickerProps) {
-  const { theme, resolvedTheme, setTheme, accent, setAccent } = useTheme();
+  const { theme, resolvedTheme, setTheme, accent, setAccent, depth, setDepth } = useTheme();
   const [open, setOpen] = useState(false);
 
   const activeMeta =
@@ -41,13 +43,15 @@ export function ThemePicker({ compact = false }: ThemePickerProps) {
     THEME_OPTIONS.find((t) => t.id === resolvedTheme) ??
     THEME_OPTIONS[2];
 
+  const surfaceValue = depth === 'subtle' ? 'subtle' : 'flat';
+
   return (
     <Popover
       open={open}
       onOpenChange={setOpen}
       align="end"
       side="bottom"
-      contentClassName="w-72 p-3"
+      contentClassName="w-72 p-3.5"
       trigger={
         <Button
           variant="outline"
@@ -63,10 +67,10 @@ export function ThemePicker({ compact = false }: ThemePickerProps) {
       <div className="space-y-3">
         <div>
           <p className="text-xs font-semibold text-[var(--mr-text-primary)]">
-            Thèmes @monority/ui
+            Apparence @monority/ui
           </p>
           <p className="text-[11px] text-[var(--mr-text-secondary)]">
-            Basculer la palette et la teinte d’accentuation
+            Palette, accentuation et relief des surfaces
           </p>
         </div>
 
@@ -77,9 +81,7 @@ export function ThemePicker({ compact = false }: ThemePickerProps) {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => {
-                  setTheme(item.id);
-                }}
+                onClick={() => setTheme(item.id)}
                 className={`flex flex-col items-start gap-1 rounded-md border px-2 py-1.5 text-left transition-colors ${
                   selected
                     ? 'border-[var(--mr-accent-solid)] bg-[var(--mr-bg-sunken)]'
@@ -101,7 +103,9 @@ export function ThemePicker({ compact = false }: ThemePickerProps) {
           })}
         </div>
 
-        <div className="border-t border-[var(--mr-border-subtle)] pt-2.5">
+        <Divider />
+
+        <div>
           <p className="mb-1.5 text-[11px] font-medium text-[var(--mr-text-secondary)]">
             Accentuation
           </p>
@@ -127,6 +131,23 @@ export function ThemePicker({ compact = false }: ThemePickerProps) {
               );
             })}
           </div>
+        </div>
+
+        <Divider />
+
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-medium text-[var(--mr-text-secondary)]">
+            Surfaces
+          </span>
+          <SegmentedControl
+            size="sm"
+            value={surfaceValue}
+            onValueChange={(v) => setDepth(v as 'flat' | 'subtle')}
+            options={[
+              { value: 'flat', label: 'Plat' },
+              { value: 'subtle', label: 'Subtil' },
+            ]}
+          />
         </div>
       </div>
     </Popover>

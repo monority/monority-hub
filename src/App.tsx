@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import {
   FolderGit2,
   Gamepad2,
+  Github,
   KeyRound,
   LayoutDashboard,
   Lock,
@@ -15,12 +16,16 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { Badge, type BadgeTone } from '@monority/ui/badge';
 import { Button } from '@monority/ui/button';
 import { Callout } from '@monority/ui/callout';
+import { IconButton } from '@monority/ui/icon-button';
 import { Kbd } from '@monority/ui/kbd';
 import { LogoMark } from '@monority/ui/logo-mark';
 import { Spinner } from '@monority/ui/spinner';
+import { StatusDot } from '@monority/ui/status-dot';
 import { Tabs } from '@monority/ui/tabs';
+import { Tooltip } from '@monority/ui/tooltip';
 import { AuthGate } from './components/AuthGate';
 import { CommandPalette } from './components/CommandPalette';
 import { GitHubAuthModal } from './components/GitHubAuthModal';
@@ -206,31 +211,28 @@ export function App() {
         ? ws.navCounts.pcDriftCount
         : ws.projects.length;
 
-  const projectBadgeTone: 'danger' | 'warn' | 'muted' =
+  const projectBadgeTone: BadgeTone =
     ws.navCounts.vulnCount > 0
       ? 'danger'
       : ws.navCounts.pcDriftCount > 0 || ws.navCounts.projectsAlertCount > 0
-        ? 'warn'
-        : 'muted';
+        ? 'warning'
+        : 'neutral';
 
   const navItems: Array<{
     workspace: PrimaryWorkspace;
     label: string;
-    subtitle: string;
     icon: typeof LayoutDashboard;
     count?: number;
-    tone?: 'danger' | 'warn' | 'muted';
+    tone?: BadgeTone;
   }> = [
     {
       workspace: 'overview',
       label: 'Check-up',
-      subtitle: 'Priorités du matin',
       icon: LayoutDashboard,
     },
     {
       workspace: 'projects',
       label: 'Projets',
-      subtitle: 'Code, PC/GitHub, CVE, Releases',
       icon: FolderGit2,
       count: projectBadgeCount,
       tone: projectBadgeTone,
@@ -238,116 +240,99 @@ export function App() {
     {
       workspace: 'env',
       label: 'Coffre .env',
-      subtitle: 'Chiffrement AES & Diff',
       icon: KeyRound,
       count: ws.navCounts.missingEnvCount,
-      tone: ws.navCounts.missingEnvCount > 0 ? 'danger' : 'muted',
+      tone: ws.navCounts.missingEnvCount > 0 ? 'danger' : 'neutral',
     },
     {
       workspace: 'services',
       label: 'Services & Domaines',
-      subtitle: 'DNS, SSL, Ports & Uptime',
       icon: Server,
       count: ws.services.length,
-      tone: ws.navCounts.portConflictCount > 0 ? 'danger' : 'muted',
+      tone: ws.navCounts.portConflictCount > 0 ? 'danger' : 'neutral',
     },
     {
       workspace: 'mods',
       label: 'Mods & Modpacks',
-      subtitle: 'Modrinth & versions',
       icon: Gamepad2,
       count: ws.mods.length,
-      tone: ws.navCounts.modsUpdateCount > 0 ? 'warn' : 'muted',
+      tone: ws.navCounts.modsUpdateCount > 0 ? 'warning' : 'neutral',
     },
     {
       workspace: 'tools',
       label: 'Outils & Export',
-      subtitle: 'Runbooks, Ops, Veille, Hub',
       icon: Wrench,
       count: ws.navCounts.openWatchCount,
-      tone: 'muted',
+      tone: 'neutral',
     },
   ];
 
   const renderSidebarNav = () => (
     <div className="flex h-full flex-col bg-[var(--mr-bg-surface)]">
-      <div className="flex h-14 items-center justify-between border-b border-[var(--mr-border-default)] px-4">
+      {/* Brand Lockup */}
+      <div className="flex h-14 items-center justify-between border-b border-[var(--mr-border-subtle)] px-4">
         <button
           type="button"
           onClick={() => handleNavigate('overview')}
-          className="flex items-center gap-2.5 text-left"
+          className="flex items-center gap-2.5 text-left transition-opacity hover:opacity-85"
         >
-          <span className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)] text-[var(--mr-text-primary)]">
-            <LogoMark variant="current" size={18} label="Monority" />
+          <span className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)] text-[var(--mr-text-primary)]">
+            <LogoMark variant="current" size={16} label="Monority" />
           </span>
-          <div className="min-w-0">
-            <p className="font-display text-sm font-semibold leading-tight text-[var(--mr-text-primary)]">
-              Monority Hub
-            </p>
-            <p className="text-[11px] text-[var(--mr-text-secondary)]">
-              Poste central · @{ws.config.owner}
-            </p>
-          </div>
+          <span className="font-display text-sm font-bold tracking-tight text-[var(--mr-text-primary)]">
+            Monority Hub
+          </span>
         </button>
-        <button
-          type="button"
+        <IconButton
+          label="Fermer le menu"
+          size="sm"
+          variant="ghost"
+          className="lg:hidden"
           onClick={() => setMobileNavOpen(false)}
-          className="rounded-md p-1 text-[var(--mr-text-secondary)] hover:bg-[var(--mr-bg-sunken)] lg:hidden"
-          aria-label="Fermer le menu"
         >
           <X className="h-4 w-4" />
-        </button>
+        </IconButton>
       </div>
 
-      <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
-        {/* 6 Main Workspaces */}
-        <div className="space-y-1">
-          <p className="px-2.5 pb-1 text-[11px] font-medium text-[var(--mr-text-tertiary)]">
-            Espaces de travail
+      {/* Main Navigation */}
+      <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-4">
+        <div className="space-y-0.5">
+          <p className="px-2.5 pb-1.5 text-[11px] font-medium text-[var(--mr-text-tertiary)]">
+            Navigation
           </p>
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeWorkspace === item.workspace;
+            const isAlert = item.tone === 'danger' || item.tone === 'warning';
             return (
               <button
                 key={item.workspace}
                 type="button"
                 onClick={() => handleNavigate(WORKSPACE_DEFAULT_SECTION[item.workspace])}
-                className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left transition-colors ${
+                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition-colors ${
                   active
-                    ? 'bg-[var(--mr-accent-solid)] text-white'
-                    : 'text-[var(--mr-text-primary)] hover:bg-[var(--mr-bg-sunken)]'
+                    ? 'bg-[var(--mr-bg-sunken)] font-semibold text-[var(--mr-text-primary)]'
+                    : 'font-medium text-[var(--mr-text-secondary)] hover:bg-[var(--mr-bg-sunken)]/60 hover:text-[var(--mr-text-primary)]'
                 }`}
               >
                 <span className="flex min-w-0 items-center gap-2.5">
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span className="min-w-0">
-                    <span className="block truncate text-sm font-medium leading-tight">
-                      {item.label}
-                    </span>
-                    <span
-                      className={`block truncate text-[11px] leading-tight ${
-                        active ? 'text-white/75' : 'text-[var(--mr-text-tertiary)]'
-                      }`}
-                    >
-                      {item.subtitle}
-                    </span>
-                  </span>
+                  <Icon
+                    className={`h-4 w-4 shrink-0 ${
+                      active ? 'text-[var(--mr-accent-solid)]' : 'text-[var(--mr-text-tertiary)]'
+                    }`}
+                  />
+                  <span className="truncate">{item.label}</span>
                 </span>
                 {typeof item.count === 'number' && item.count > 0 && (
-                  <span
-                    className={`shrink-0 font-mono text-xs tabular-nums ${
-                      active
-                        ? 'text-white/90'
-                        : item.tone === 'danger'
-                          ? 'font-semibold text-rose-600 dark:text-rose-400'
-                          : item.tone === 'warn'
-                            ? 'font-semibold text-amber-600 dark:text-amber-400'
-                            : 'text-[var(--mr-text-tertiary)]'
-                    }`}
-                  >
-                    {item.count}
-                  </span>
+                  isAlert ? (
+                    <Badge size="sm" variant="subtle" tone={item.tone} className="font-mono tabular-nums">
+                      {item.count}
+                    </Badge>
+                  ) : (
+                    <span className="shrink-0 font-mono text-xs tabular-nums text-[var(--mr-text-tertiary)]">
+                      {item.count}
+                    </span>
+                  )
                 )}
               </button>
             );
@@ -358,7 +343,7 @@ export function App() {
         {ws.pinnedProjects.length > 0 && (
           <div>
             <p className="px-2.5 pb-1.5 text-[11px] font-medium text-[var(--mr-text-tertiary)]">
-              Accès rapide · Épinglés
+              Épinglés
             </p>
             <div className="space-y-0.5">
               {ws.pinnedProjects.map((p) => {
@@ -368,14 +353,14 @@ export function App() {
                     key={p.id}
                     type="button"
                     onClick={() => handleSelectProjectAndOpen(p.id)}
-                    className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
                       isSelected
                         ? 'bg-[var(--mr-bg-sunken)] font-medium text-[var(--mr-text-primary)]'
-                        : 'text-[var(--mr-text-secondary)] hover:bg-[var(--mr-bg-sunken)] hover:text-[var(--mr-text-primary)]'
+                        : 'text-[var(--mr-text-secondary)] hover:bg-[var(--mr-bg-sunken)]/60 hover:text-[var(--mr-text-primary)]'
                     }`}
                   >
                     <span className="flex min-w-0 items-center gap-2">
-                      <Pin className="h-3 w-3 shrink-0 text-[var(--mr-text-tertiary)]" />
+                      <Pin className="h-3 w-3 shrink-0 text-[var(--mr-accent-solid)]" />
                       <span className="truncate">{p.name}</span>
                     </span>
                     <span className="font-mono text-[11px] tabular-nums text-[var(--mr-text-tertiary)]">
@@ -389,18 +374,45 @@ export function App() {
         )}
       </nav>
 
-      <div className="border-t border-[var(--mr-border-default)] p-3">
-        <div className="flex items-center justify-between gap-1 text-xs text-[var(--mr-text-secondary)]">
-          <span className="truncate">Sync multi-appareils</span>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={ws.handleResetDefaults}
-            title="Réinitialiser les données Monority par défaut"
-            iconLeading={<RotateCcw className="h-3.5 w-3.5" />}
+      {/* Sidebar Footer: GitHub Connection Status + Reset */}
+      <div className="border-t border-[var(--mr-border-subtle)] px-3 py-2.5">
+        <div className="flex items-center justify-between gap-1.5">
+          <button
+            type="button"
+            onClick={() => setGithubModalOpen(true)}
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--mr-bg-sunken)]"
+            title="Configurer l’accès GitHub privé et voir le quota API"
           >
-            Reset
-          </Button>
+            <Github className="h-3.5 w-3.5 shrink-0 text-[var(--mr-text-secondary)]" />
+            <span className="truncate font-medium text-[var(--mr-text-primary)]">
+              {sync.githubStatus?.valid && sync.githubStatus.login
+                ? `@${sync.githubStatus.login}`
+                : 'Connecter GitHub'}
+            </span>
+            <StatusDot
+              size="sm"
+              tone={
+                sync.githubStatus?.valid
+                  ? 'success'
+                  : sync.githubStatus?.configured
+                    ? 'warning'
+                    : 'neutral'
+              }
+              label={sync.githubStatus?.valid ? 'GitHub connecté' : 'GitHub non connecté'}
+              className="ml-auto shrink-0"
+            />
+          </button>
+
+          <Tooltip content="Réinitialiser les données par défaut" side="top">
+            <IconButton
+              label="Réinitialiser les données par défaut"
+              size="sm"
+              variant="ghost"
+              onClick={ws.handleResetDefaults}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </IconButton>
+          </Tooltip>
         </div>
       </div>
     </div>
@@ -432,7 +444,7 @@ export function App() {
       {mobileNavOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div className="fixed inset-0 bg-black/55" onClick={() => setMobileNavOpen(false)} />
-          <aside className="relative z-10 w-68 border-r border-[var(--mr-border-default)] bg-[var(--mr-bg-surface)]">
+          <aside className="relative z-10 w-64 border-r border-[var(--mr-border-default)] bg-[var(--mr-bg-surface)]">
             {renderSidebarNav()}
           </aside>
         </div>
@@ -440,24 +452,24 @@ export function App() {
 
       <div className="flex min-h-screen">
         {/* Desktop fixed sidebar */}
-        <aside className="hidden w-64 shrink-0 border-r border-[var(--mr-border-default)] bg-[var(--mr-bg-surface)] lg:sticky lg:top-0 lg:block lg:h-screen">
+        <aside className="hidden w-60 shrink-0 border-r border-[var(--mr-border-subtle)] bg-[var(--mr-bg-surface)] lg:sticky lg:top-0 lg:block lg:h-screen">
           {renderSidebarNav()}
         </aside>
 
         {/* Main workspace */}
         <div className="flex min-w-0 flex-1 flex-col">
-          {/* Top bar */}
-          <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-[var(--mr-border-default)] bg-[var(--mr-bg-surface)] px-4 sm:px-6">
+          {/* Clean sticky top bar */}
+          <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-[var(--mr-border-subtle)] bg-[var(--mr-bg-surface)] px-4 sm:px-8">
             <div className="flex min-w-0 items-center gap-2.5">
-              <Button
-                variant="outline"
+              <IconButton
+                label="Ouvrir le menu"
+                variant="ghost"
                 size="sm"
-                iconOnly
                 className="lg:hidden"
                 onClick={() => setMobileNavOpen(true)}
-                aria-label="Ouvrir le menu"
-                iconLeading={<Menu className="h-4 w-4" />}
-              />
+              >
+                <Menu className="h-4 w-4" />
+              </IconButton>
               <div className="flex min-w-0 items-center gap-1.5 text-sm">
                 <span className="hidden text-[var(--mr-text-tertiary)] sm:inline">
                   {WORKSPACE_LABELS[activeWorkspace]}
@@ -469,7 +481,7 @@ export function App() {
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5">
               <Button
                 variant="outline"
                 size="sm"
@@ -482,44 +494,48 @@ export function App() {
                 </Kbd>
               </Button>
 
-              <Button
-                variant="outline"
-                size="sm"
-                loading={ws.refreshingServer}
-                onClick={() => void ws.hydrateFromServer(true)}
-                iconLeading={<RefreshCw className="h-3.5 w-3.5" />}
-                title="Recharger les données depuis le serveur"
-              >
-                <span className="hidden md:inline">Actualiser</span>
-              </Button>
+              <Tooltip content="Recharger les données" side="bottom">
+                <IconButton
+                  label="Recharger les données"
+                  variant="ghost"
+                  size="sm"
+                  loading={ws.refreshingServer}
+                  onClick={() => void ws.hydrateFromServer(true)}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                </IconButton>
+              </Tooltip>
 
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleOpenVaultModal}
-                iconLeading={<Lock className="h-3.5 w-3.5" />}
-              >
-                <span className="hidden sm:inline">Sauvegarde</span>
-              </Button>
+              <Tooltip content="Sauvegarde & export chiffré" side="bottom">
+                <IconButton
+                  label="Sauvegarde et export chiffré"
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleOpenVaultModal}
+                >
+                  <Lock className="h-3.5 w-3.5" />
+                </IconButton>
+              </Tooltip>
 
               <ThemePicker />
 
-              <Button
-                variant="outline"
-                size="sm"
-                iconOnly
-                onClick={() => void ws.handleLockSession()}
-                title="Verrouiller la session"
-                aria-label="Verrouiller la session"
-                iconLeading={<LogOut className="h-4 w-4" />}
-              />
+              <Tooltip content="Verrouiller la session" side="bottom">
+                <IconButton
+                  label="Verrouiller la session"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void ws.handleLockSession()}
+                >
+                  <LogOut className="h-4 w-4" />
+                </IconButton>
+              </Tooltip>
             </div>
           </header>
 
           {/* Contextual Sub-tabs for grouped workspaces */}
           {activeWorkspace === 'projects' && (
-            <div className="border-b border-[var(--mr-border-default)] bg-[var(--mr-bg-surface)] px-4 pt-2 sm:px-6">
-              <div className="mx-auto max-w-6xl">
+            <div className="border-b border-[var(--mr-border-subtle)] bg-[var(--mr-bg-surface)] px-5 pt-2 sm:px-8">
+              <div className="mx-auto max-w-[1260px]">
                 <Tabs
                   size="sm"
                   variant="flush"
@@ -531,7 +547,7 @@ export function App() {
                       value: 'pc-sync',
                       label:
                         ws.navCounts.pcDriftCount > 0
-                          ? `PC vs GitHub (${ws.navCounts.pcDriftCount} écart${ws.navCounts.pcDriftCount > 1 ? 's' : ''})`
+                          ? `PC vs GitHub (${ws.navCounts.pcDriftCount})`
                           : 'PC vs GitHub',
                     },
                     {
@@ -543,7 +559,7 @@ export function App() {
                     },
                     {
                       value: 'releases',
-                      label: `Releases Kanban (${ws.navCounts.activeReleasesCount})`,
+                      label: `Releases (${ws.navCounts.activeReleasesCount})`,
                     },
                   ]}
                 />
@@ -552,8 +568,8 @@ export function App() {
           )}
 
           {activeWorkspace === 'tools' && (
-            <div className="border-b border-[var(--mr-border-default)] bg-[var(--mr-bg-surface)] px-4 pt-2 sm:px-6">
-              <div className="mx-auto max-w-6xl">
+            <div className="border-b border-[var(--mr-border-subtle)] bg-[var(--mr-bg-surface)] px-5 pt-2 sm:px-8">
+              <div className="mx-auto max-w-[1260px]">
                 <Tabs
                   size="sm"
                   variant="flush"
@@ -561,8 +577,8 @@ export function App() {
                   onValueChange={(v) => setActiveSection(v as ActiveSection)}
                   items={[
                     { value: 'runbooks', label: `Runbooks (${ws.runbooks.length})` },
-                    { value: 'tools', label: 'Outils Ops (Secrets & HTTP)' },
-                    { value: 'watchlist', label: `Veille & Rappels (${ws.navCounts.openWatchCount})` },
+                    { value: 'tools', label: 'Outils Ops' },
+                    { value: 'watchlist', label: `Veille (${ws.navCounts.openWatchCount})` },
                     { value: 'github-hub', label: 'Export Hub GitHub' },
                   ]}
                 />
@@ -572,7 +588,7 @@ export function App() {
 
           {/* Inline feedback bar */}
           {ws.feedback && (
-            <div className="mx-auto w-full max-w-6xl px-4 pt-4 sm:px-6">
+            <div className="mx-auto w-full max-w-[1260px] px-5 pt-4 sm:px-8">
               <Callout
                 size="sm"
                 tone={
@@ -592,7 +608,7 @@ export function App() {
           )}
 
           {/* Active view content */}
-          <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">
+          <main className="mx-auto w-full max-w-[1260px] flex-1 px-5 py-7 sm:px-8">
             <Suspense fallback={<ViewFallback />}>
               {activeSection === 'overview' && (
                 <OverviewView
@@ -603,11 +619,9 @@ export function App() {
                   runbooks={ws.runbooks}
                   watchlist={ws.watchlist}
                   syncingAll={sync.syncingAll}
-                  auditingAllDeps={sync.auditingAllDeps}
                   scanningWorkspace={sync.scanningWorkspace}
                   hasWorkspacePath={Boolean(ws.config.localWorkspacePath)}
                   onSyncAll={() => void sync.handleSyncAll()}
-                  onAuditAllDeps={() => void sync.handleAuditAllDeps()}
                   onQuickScanWorkspace={() => void sync.handleQuickScanWorkspace()}
                   onOpenLocalScanner={() => handleOpenLocalScanner()}
                   onNavigate={handleNavigate}

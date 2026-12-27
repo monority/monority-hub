@@ -1,14 +1,24 @@
 import { useMemo, useState } from 'react';
 import { Pin, Plus, Terminal, Trash2 } from 'lucide-react';
+import { Badge, type BadgeTone } from '@monority/ui/badge';
 import { Button } from '@monority/ui/button';
 import { Card } from '@monority/ui/card';
 import { CopyButton } from '@monority/ui/copy-button';
 import { EmptyState } from '@monority/ui/empty-state';
+import { IconButton } from '@monority/ui/icon-button';
 import { Input } from '@monority/ui/input';
+import {
+  PageHeader,
+  PageHeaderActions,
+  PageHeaderDescription,
+  PageHeaderMain,
+  PageHeaderTitle,
+} from '@monority/ui/page-header';
 import { SearchField } from '@monority/ui/search-field';
 import { SegmentedControl } from '@monority/ui/segmented-control';
 import { Select } from '@monority/ui/select';
 import { Textarea } from '@monority/ui/textarea';
+import { Tooltip } from '@monority/ui/tooltip';
 import type { RepoEntry, RunbookCategory, RunbookCommand } from '../types';
 
 interface RunbooksViewProps {
@@ -25,6 +35,14 @@ const CAT_LABELS: Record<RunbookCategory, string> = {
   docker: 'Docker',
   dev: 'Dev local',
   maintenance: 'Maintenance',
+};
+
+const CAT_TONES: Record<RunbookCategory, BadgeTone> = {
+  build: 'info',
+  release: 'accent',
+  docker: 'info',
+  dev: 'neutral',
+  maintenance: 'warning',
 };
 
 export function RunbooksView({
@@ -86,25 +104,25 @@ export function RunbooksView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-[var(--mr-text-primary)]">
-            Runbooks & Commandes rapides
-          </h1>
-          <p className="mt-1 text-sm text-[var(--mr-text-secondary)]">
+      <PageHeader>
+        <PageHeaderMain>
+          <PageHeaderTitle>Runbooks &amp; Commandes rapides</PageHeaderTitle>
+          <PageHeaderDescription>
             Tes commandes de build, Docker, release et maintenance — copiables en un clic ici ou depuis Ctrl+K.
-          </p>
-        </div>
+          </PageHeaderDescription>
+        </PageHeaderMain>
 
-        <Button
-          size="sm"
-          variant="primary"
-          iconLeading={<Plus className="h-3.5 w-3.5" />}
-          onClick={() => setShowAdd((v) => !v)}
-        >
-          Nouvelle commande
-        </Button>
-      </div>
+        <PageHeaderActions>
+          <Button
+            size="sm"
+            variant="primary"
+            iconLeading={<Plus className="h-3.5 w-3.5" />}
+            onClick={() => setShowAdd((v) => !v)}
+          >
+            Nouvelle commande
+          </Button>
+        </PageHeaderActions>
+      </PageHeader>
 
       {showAdd && (
         <Card padding="md">
@@ -223,19 +241,20 @@ export function RunbooksView({
             <div key={rb.id} className="p-4">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
                     <span className="font-medium text-[var(--mr-text-primary)]">{rb.title}</span>
-                    <span className="text-[var(--mr-text-tertiary)]">·</span>
-                    <span className="text-[var(--mr-text-secondary)]">
+                    <Badge size="sm" tone={CAT_TONES[rb.category]}>
                       {CAT_LABELS[rb.category]}
-                    </span>
+                    </Badge>
                     {rb.projectId && projectMap.get(rb.projectId) && (
-                      <>
-                        <span className="text-[var(--mr-text-tertiary)]">·</span>
-                        <span className="text-[var(--mr-text-secondary)]">
-                          {projectMap.get(rb.projectId)}
-                        </span>
-                      </>
+                      <Badge size="sm" variant="outline" tone="neutral">
+                        {projectMap.get(rb.projectId)}
+                      </Badge>
+                    )}
+                    {rb.pinned && (
+                      <Badge size="sm" tone="accent">
+                        Épinglée
+                      </Badge>
                     )}
                   </div>
                   {rb.notes && (
@@ -251,25 +270,28 @@ export function RunbooksView({
                     size="sm"
                     variant="outline"
                   />
-                  <Button
-                    size="sm"
-                    variant={rb.pinned ? 'primary' : 'ghost'}
-                    iconOnly
-                    onClick={() => onUpdate(rb.id, { pinned: !rb.pinned })}
-                    title={rb.pinned ? 'Désépingler' : 'Épingler en accès rapide'}
-                    aria-label="Épingler"
-                    iconLeading={<Pin className="h-3.5 w-3.5" />}
-                  />
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    tone="danger"
-                    iconOnly
-                    onClick={() => onDelete(rb.id)}
-                    title="Supprimer"
-                    aria-label="Supprimer"
-                    iconLeading={<Trash2 className="h-3.5 w-3.5" />}
-                  />
+                  <Tooltip content={rb.pinned ? 'Désépingler' : 'Épingler en accès rapide'}>
+                    <IconButton
+                      size="sm"
+                      variant={rb.pinned ? 'secondary' : 'ghost'}
+                      tone={rb.pinned ? 'accent' : 'neutral'}
+                      onClick={() => onUpdate(rb.id, { pinned: !rb.pinned })}
+                      label={rb.pinned ? 'Désépingler' : 'Épingler'}
+                    >
+                      <Pin className="h-3.5 w-3.5" />
+                    </IconButton>
+                  </Tooltip>
+                  <Tooltip content="Supprimer cette commande">
+                    <IconButton
+                      size="sm"
+                      variant="ghost"
+                      tone="danger"
+                      onClick={() => onDelete(rb.id)}
+                      label="Supprimer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </IconButton>
+                  </Tooltip>
                 </div>
               </div>
 

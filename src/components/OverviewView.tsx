@@ -1,20 +1,28 @@
 import { useState } from 'react';
 import {
-  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   FolderSearch,
   KeyRound,
   Laptop,
-  Package,
   RefreshCw,
   ShieldAlert,
 } from 'lucide-react';
+import { Badge, type BadgeTone } from '@monority/ui/badge';
 import { Button } from '@monority/ui/button';
 import { Card } from '@monority/ui/card';
 import { EmptyState } from '@monority/ui/empty-state';
+import { MetricGrid } from '@monority/ui/metric-grid';
+import {
+  PageHeader,
+  PageHeaderActions,
+  PageHeaderDescription,
+  PageHeaderMain,
+  PageHeaderTitle,
+} from '@monority/ui/page-header';
 import { SegmentedControl } from '@monority/ui/segmented-control';
 import { StatCard } from '@monority/ui/stat-card';
+import { StatusDot } from '@monority/ui/status-dot';
 import {
   compareProjectLocalVsGitHub,
   computeModStatus,
@@ -26,6 +34,7 @@ import { formatRelativeDate } from '../lib/github';
 import type {
   ActiveSection,
   EnvVarEntry,
+  HealthStatus,
   ModItem,
   RepoEntry,
   RunbookCommand,
@@ -41,11 +50,9 @@ interface OverviewViewProps {
   runbooks: RunbookCommand[];
   watchlist: WatchItem[];
   syncingAll: boolean;
-  auditingAllDeps: boolean;
   scanningWorkspace?: boolean;
   hasWorkspacePath?: boolean;
   onSyncAll: () => void;
-  onAuditAllDeps: () => void;
   onQuickScanWorkspace?: () => void;
   onOpenLocalScanner: () => void;
   onNavigate: (section: ActiveSection) => void;
@@ -62,6 +69,13 @@ interface MorningAction {
   onAction: () => void;
 }
 
+const HEALTH_BADGE: Record<HealthStatus, { label: string; tone: BadgeTone }> = {
+  up_to_date: { label: 'À jour', tone: 'success' },
+  update_available: { label: 'MAJ dispo', tone: 'info' },
+  attention: { label: 'À vérifier', tone: 'warning' },
+  unknown: { label: 'Non vérifié', tone: 'neutral' },
+};
+
 export function OverviewView({
   projects,
   mods,
@@ -70,11 +84,9 @@ export function OverviewView({
   runbooks,
   watchlist,
   syncingAll,
-  auditingAllDeps,
   scanningWorkspace,
   hasWorkspacePath,
   onSyncAll,
-  onAuditAllDeps,
   onQuickScanWorkspace,
   onOpenLocalScanner,
   onNavigate,
@@ -92,6 +104,7 @@ export function OverviewView({
   const pcDriftProjects = projectHealthList.filter(
     (x) => x.pcDiff.status === 'pc_behind' || x.pcDiff.status === 'pc_ahead'
   );
+  const pcDriftIds = new Set(pcDriftProjects.map((x) => x.project.id));
   const allDeps = projects.flatMap((p) => p.dependencies ?? []);
   const totalVulns = allDeps.reduce((acc, d) => acc + (d.vulnerabilities?.length ?? 0), 0);
   const outdatedDepsCount = allDeps.filter(
@@ -209,16 +222,19 @@ export function OverviewView({
   }
 
   for (const { project, health } of projectHealthList) {
-    if (
-      health.status === 'update_available' ||
-      (health.status === 'attention' && health.vulnCount === 0)
-    ) {
+    const remainingIssues = health.issues.filter((issue) => {
+      if (issue.kind === 'cve') return false;
+      if (issue.kind === 'missing_env') return false;
+      if (issue.kind === 'version_behind' && pcDriftIds.has(project.id)) return false;
+      return true;
+    });
+    if (remainingIssues.length > 0) {
       morningQueue.push({
         id: `proj-${project.id}`,
-        severity: health.majorDeps > 0 ? 'warning' : 'info',
+        severity: remainingIssues.some((i) => i.severity === 'warning') ? 'warning' : 'info',
         category: 'Projet',
         title: project.name,
-        detail: health.reasons.join(' · ') || 'Mise à jour disponible',
+        detail: remainingIssues.map((i) => i.title).join(' · '),
         actionLabel: 'Ouvrir',
         onAction: () => onSelectProject(project.id),
       });
@@ -279,39 +295,27 @@ export function OverviewView({
 
   return (
     <div className="space-y-6">
-      {/* Header & Actions */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-[var(--mr-text-primary)]">
+      <PageHeader>
+        <PageHeaderMain>
+          <PageHeaderTitle>
             {viewMode === 'checkup' ? 'Check-up du matin' : 'Vue d’ensemble'}
-          </h1>
-          <p className="mt-1 text-sm text-[var(--mr-text-secondary)]">
+          </PageHeaderTitle>
+          <PageHeaderDescription>
             {viewMode === 'checkup'
-              ? 'Uniquement ce qui demande ton attention : écarts PC/GitHub, CVE, .env manquants, conflits et MAJ.'
+              ? 'Uniquement ce qui demande ton attention : écarts PC/GitHub, CVE, .env manquants et expirations.'
               : 'Synthèse complète de tes projets, dépendances, services, mods et rappels.'}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+          </PageHeaderDescription>
+        </PageHeaderMain>
+        <PageHeaderActions>
           <SegmentedControl
             size="sm"
             value={viewMode}
             onValueChange={(v) => setViewMode(v as 'checkup' | 'complete')}
             options={[
               { value: 'checkup', label: `Check-up (${morningQueue.length})` },
-              { value: 'complete', label: 'Vue complète' },
+              { value: 'complete', label: 'Inventaire' },
             ]}
           />
-
-          <Button
-            size="sm"
-            variant="outline"
-            iconLeading={<Laptop className="h-3.5 w-3.5" />}
-            onClick={() => onNavigate('pc-sync')}
-          >
-            PC vs GitHub
-          </Button>
-
           <Button
             size="sm"
             variant="outline"
@@ -323,19 +327,8 @@ export function OverviewView({
                 : onOpenLocalScanner
             }
           >
-            {hasWorkspacePath ? 'Tout scanner (PC)' : 'Scanner PC'}
+            Scanner PC
           </Button>
-
-          <Button
-            size="sm"
-            variant="outline"
-            loading={auditingAllDeps}
-            iconLeading={<Package className="h-3.5 w-3.5" />}
-            onClick={onAuditAllDeps}
-          >
-            Audit CVE
-          </Button>
-
           <Button
             size="sm"
             variant="primary"
@@ -345,11 +338,11 @@ export function OverviewView({
           >
             Tout sync
           </Button>
-        </div>
-      </div>
+        </PageHeaderActions>
+      </PageHeader>
 
-      {/* 4 KPI StatCards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {/* 4 KPI StatCards via MetricGrid */}
+      <MetricGrid columns={4} variant="cards" gap="md">
         <div
           role="button"
           tabIndex={0}
@@ -357,7 +350,7 @@ export function OverviewView({
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') onNavigate('pc-sync');
           }}
-          className="cursor-pointer text-left"
+          className="cursor-pointer rounded-lg text-left transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--mr-accent-solid)]"
         >
           <StatCard
             label="Projets · PC vs GitHub"
@@ -379,7 +372,7 @@ export function OverviewView({
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') onNavigate('dependencies');
           }}
-          className="cursor-pointer text-left"
+          className="cursor-pointer rounded-lg text-left transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--mr-accent-solid)]"
         >
           <StatCard
             label="Sécurité & dépendances"
@@ -401,7 +394,7 @@ export function OverviewView({
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') onNavigate('env');
           }}
-          className="cursor-pointer text-left"
+          className="cursor-pointer rounded-lg text-left transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--mr-accent-solid)]"
         >
           <StatCard
             label="Coffre .env (AES)"
@@ -419,7 +412,7 @@ export function OverviewView({
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') onNavigate('services');
           }}
-          className="cursor-pointer text-left"
+          className="cursor-pointer rounded-lg text-left transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--mr-accent-solid)]"
         >
           <StatCard
             label="Services & Mods"
@@ -432,21 +425,28 @@ export function OverviewView({
             tone={portConflicts.size > 0 || unreachableServices.length > 0 ? 'danger' : 'neutral'}
           />
         </div>
-      </div>
+      </MetricGrid>
 
       {/* Morning Check-up Queue */}
       <Card padding="none" className="overflow-hidden">
-        <div className="flex items-center justify-between border-b border-[var(--mr-border-default)] px-4 py-3">
-          <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between border-b border-[var(--mr-border-subtle)] px-5 py-3.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <StatusDot
+              size="sm"
+              tone={criticalCount > 0 ? 'danger' : morningQueue.length > 0 ? 'warning' : 'success'}
+              label="Statut global"
+            />
             <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
               File d’actions prioritaires
             </h2>
-            <span className="font-mono text-xs tabular-nums text-[var(--mr-text-secondary)]">
-              · {morningQueue.length} élément{morningQueue.length > 1 ? 's' : ''}
-              {criticalCount > 0
-                ? ` (${criticalCount} critique${criticalCount > 1 ? 's' : ''})`
-                : ''}
-            </span>
+            <Badge
+              size="sm"
+              variant="subtle"
+              tone={criticalCount > 0 ? 'danger' : morningQueue.length > 0 ? 'warning' : 'success'}
+              className="font-mono tabular-nums"
+            >
+              {morningQueue.length}
+            </Badge>
           </div>
           {viewMode === 'checkup' && (
             <Button size="sm" variant="ghost" onClick={() => setViewMode('complete')}>
@@ -456,7 +456,7 @@ export function OverviewView({
         </div>
 
         {morningQueue.length === 0 ? (
-          <div className="p-6">
+          <div className="p-8">
             <EmptyState
               icon={<CheckCircle2 className="h-6 w-6 text-emerald-600 dark:text-emerald-400" />}
               title="Tout est au vert ce matin"
@@ -465,44 +465,43 @@ export function OverviewView({
           </div>
         ) : (
           <div className="divide-y divide-[var(--mr-border-subtle)]">
-            {morningQueue.map((item) => (
-              <div
-                key={item.id}
-                className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span
-                      className={`font-medium ${
-                        item.severity === 'critical'
-                          ? 'text-rose-600 dark:text-rose-400'
-                          : item.severity === 'warning'
-                            ? 'text-amber-600 dark:text-amber-400'
-                            : 'text-[var(--mr-text-secondary)]'
-                      }`}
-                    >
-                      {item.severity === 'critical' && (
-                        <AlertTriangle className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />
-                      )}
-                      {item.category}
-                    </span>
-                    <span className="text-[var(--mr-text-tertiary)]">/</span>
-                    <span className="font-medium text-[var(--mr-text-primary)]">{item.title}</span>
-                  </div>
-                  <p className="mt-0.5 truncate text-xs text-[var(--mr-text-secondary)]">
-                    {item.detail}
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  iconTrailing={<ArrowRight className="h-3 w-3" />}
-                  onClick={item.onAction}
+            {morningQueue.map((item) => {
+              const badgeTone: BadgeTone =
+                item.severity === 'critical'
+                  ? 'danger'
+                  : item.severity === 'warning'
+                    ? 'warning'
+                    : 'info';
+              return (
+                <div
+                  key={item.id}
+                  className="flex flex-col gap-2.5 px-5 py-3.5 transition-colors hover:bg-[var(--mr-bg-sunken)]/55 sm:flex-row sm:items-center sm:justify-between"
                 >
-                  {item.actionLabel}
-                </Button>
-              </div>
-            ))}
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge size="sm" variant="subtle" tone={badgeTone} dot>
+                        {item.category}
+                      </Badge>
+                      <span className="text-sm font-medium text-[var(--mr-text-primary)]">
+                        {item.title}
+                      </span>
+                    </div>
+                    <p className="truncate text-xs text-[var(--mr-text-secondary)]">
+                      {item.detail}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant={item.severity === 'critical' ? 'primary' : 'outline'}
+                    className="shrink-0 self-start sm:self-center"
+                    iconTrailing={<ArrowRight className="h-3 w-3" />}
+                    onClick={item.onAction}
+                  >
+                    {item.actionLabel}
+                  </Button>
+                </div>
+              );
+            })}
           </div>
         )}
       </Card>
@@ -511,7 +510,7 @@ export function OverviewView({
       {viewMode === 'complete' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <Card padding="none" className="overflow-hidden lg:col-span-2">
-            <div className="flex items-center justify-between border-b border-[var(--mr-border-default)] px-4 py-3">
+            <div className="flex items-center justify-between border-b border-[var(--mr-border-subtle)] px-5 py-3.5">
               <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
                 Santé des projets (PC vs GitHub)
               </h2>
@@ -521,56 +520,43 @@ export function OverviewView({
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)] text-[var(--mr-text-secondary)]">
+                <thead className="border-b border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)] text-[var(--mr-text-secondary)]">
                   <tr>
-                    <th className="px-4 py-2.5 font-medium">Projet</th>
+                    <th className="px-5 py-2.5 font-medium">Projet</th>
                     <th className="px-4 py-2.5 font-medium">PC / GitHub</th>
                     <th className="px-4 py-2.5 font-medium">État</th>
-                    <th className="px-4 py-2.5 text-right font-medium">Dernière sync</th>
+                    <th className="px-5 py-2.5 text-right font-medium">Dernière sync</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--mr-border-subtle)]">
-                  {projectHealthList.map(({ project, health, pcDiff }) => (
-                    <tr
-                      key={project.id}
-                      onClick={() => onSelectProject(project.id)}
-                      className="cursor-pointer transition-colors hover:bg-[var(--mr-bg-sunken)]"
-                    >
-                      <td className="px-4 py-2.5">
-                        <p className="font-medium text-[var(--mr-text-primary)]">{project.name}</p>
-                        <p className="font-mono text-[11px] text-[var(--mr-text-secondary)]">
-                          {project.repo || project.localPath || 'Local'}
-                        </p>
-                      </td>
-                      <td className="px-4 py-2.5 font-mono tabular-nums text-[var(--mr-text-secondary)]">
-                        {pcDiff.localVersion ?? '—'} / {pcDiff.githubVersion ?? '—'}
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <span
-                          className={`font-medium ${
-                            health.status === 'attention'
-                              ? 'text-rose-600 dark:text-rose-400'
-                              : health.status === 'update_available'
-                                ? 'text-amber-600 dark:text-amber-400'
-                                : health.status === 'up_to_date'
-                                  ? 'text-emerald-600 dark:text-emerald-400'
-                                  : 'text-[var(--mr-text-secondary)]'
-                          }`}
-                        >
-                          {health.status === 'attention'
-                            ? 'À vérifier'
-                            : health.status === 'update_available'
-                              ? 'MAJ dispo'
-                              : health.status === 'up_to_date'
-                                ? 'À jour'
-                                : 'Non vérifié'}
-                        </span>
-                      </td>
-                      <td className="px-4 py-2.5 text-right font-mono tabular-nums text-[var(--mr-text-secondary)]">
-                        {formatRelativeDate(project.lastSyncedAt)}
-                      </td>
-                    </tr>
-                  ))}
+                  {projectHealthList.map(({ project, health, pcDiff }) => {
+                    const b = HEALTH_BADGE[health.status];
+                    return (
+                      <tr
+                        key={project.id}
+                        onClick={() => onSelectProject(project.id)}
+                        className="cursor-pointer transition-colors hover:bg-[var(--mr-bg-sunken)]/60"
+                      >
+                        <td className="px-5 py-2.5">
+                          <p className="font-medium text-[var(--mr-text-primary)]">{project.name}</p>
+                          <p className="font-mono text-[11px] text-[var(--mr-text-secondary)]">
+                            {project.repo || project.localPath || 'Local'}
+                          </p>
+                        </td>
+                        <td className="px-4 py-2.5 font-mono tabular-nums text-[var(--mr-text-secondary)]">
+                          {pcDiff.localVersion ?? '—'} / {pcDiff.githubVersion ?? '—'}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <Badge size="sm" variant="subtle" tone={b.tone} dot>
+                            {b.label}
+                          </Badge>
+                        </td>
+                        <td className="px-5 py-2.5 text-right font-mono tabular-nums text-[var(--mr-text-secondary)]">
+                          {formatRelativeDate(project.lastSyncedAt)}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -578,7 +564,7 @@ export function OverviewView({
 
           <div className="space-y-4">
             <Card padding="none" className="overflow-hidden">
-              <div className="flex items-center justify-between border-b border-[var(--mr-border-default)] px-4 py-3">
+              <div className="flex items-center justify-between border-b border-[var(--mr-border-subtle)] px-4 py-3">
                 <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
                   Commandes épinglées
                 </h2>
@@ -605,7 +591,7 @@ export function OverviewView({
             </Card>
 
             <Card padding="none" className="overflow-hidden">
-              <div className="flex items-center justify-between border-b border-[var(--mr-border-default)] px-4 py-3">
+              <div className="flex items-center justify-between border-b border-[var(--mr-border-subtle)] px-4 py-3">
                 <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
                   Veille & échéances
                 </h2>
@@ -617,15 +603,22 @@ export function OverviewView({
                 {openWatchItems.slice(0, 4).map((w) => {
                   const d = daysUntil(w.dueDate);
                   return (
-                    <div key={w.id} className="px-4 py-2.5">
-                      <p className="text-xs font-medium text-[var(--mr-text-primary)]">{w.title}</p>
-                      <p className="mt-0.5 font-mono text-[11px] text-[var(--mr-text-secondary)]">
-                        {d === null
-                          ? 'Sans échéance'
-                          : d < 0
-                            ? `En retard de ${Math.abs(d)} j`
-                            : `Dans ${d} j (${w.dueDate})`}
+                    <div key={w.id} className="flex items-center justify-between gap-2 px-4 py-2.5">
+                      <p className="truncate text-xs font-medium text-[var(--mr-text-primary)]">
+                        {w.title}
                       </p>
+                      <Badge
+                        size="sm"
+                        variant="subtle"
+                        tone={d !== null && d <= 7 ? 'danger' : d !== null && d <= 30 ? 'warning' : 'neutral'}
+                        className="shrink-0 font-mono tabular-nums"
+                      >
+                        {d === null
+                          ? 'Sans date'
+                          : d < 0
+                            ? `-${Math.abs(d)} j`
+                            : `${d} j`}
+                      </Badge>
                     </div>
                   );
                 })}

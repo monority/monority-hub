@@ -1,25 +1,38 @@
 import { useMemo, useState } from 'react';
 import {
   Activity,
-  CheckCircle2,
+  BookmarkPlus,
+  Download,
   ExternalLink,
   Globe,
+  Pencil,
   Plus,
   Radar,
   RefreshCw,
   Server,
   ShieldCheck,
   Trash2,
-  XCircle,
 } from 'lucide-react';
+import { Badge, type BadgeTone } from '@monority/ui/badge';
 import { Button } from '@monority/ui/button';
 import { Callout } from '@monority/ui/callout';
 import { Card } from '@monority/ui/card';
+import { Divider } from '@monority/ui/divider';
 import { EmptyState } from '@monority/ui/empty-state';
+import { IconButton } from '@monority/ui/icon-button';
 import { Input } from '@monority/ui/input';
+import {
+  PageHeader,
+  PageHeaderActions,
+  PageHeaderDescription,
+  PageHeaderMain,
+  PageHeaderTitle,
+} from '@monority/ui/page-header';
 import { SegmentedControl } from '@monority/ui/segmented-control';
 import { Select } from '@monority/ui/select';
 import { Sparkline } from '@monority/ui/sparkline';
+import { StatusDot } from '@monority/ui/status-dot';
+import { Tooltip } from '@monority/ui/tooltip';
 import { probeUptimeServer, scanDomainServer } from '../lib/apiClient';
 import { daysUntil, detectPortConflicts, safeExternalUrl } from '../lib/audit';
 import { formatRelativeDate } from '../lib/github';
@@ -44,9 +57,19 @@ interface ServicesViewProps {
 const KIND_LABELS: Record<ServiceKind, string> = {
   domain: 'Domaine',
   web_app: 'App Web',
+  api: 'API / Endpoint',
   local_port: 'Port local',
   docker: 'Docker',
   database: 'Base de données',
+};
+
+const KIND_TONES: Record<ServiceKind, BadgeTone> = {
+  domain: 'info',
+  web_app: 'accent',
+  api: 'info',
+  local_port: 'neutral',
+  docker: 'neutral',
+  database: 'warning',
 };
 
 function isLocalhostUrl(raw?: string): boolean {
@@ -80,7 +103,8 @@ export function ServicesView({
   onSaveDomainScan,
 }: ServicesViewProps) {
   const [kindFilter, setKindFilter] = useState<'all' | ServiceKind>('all');
-  const [showAdd, setShowAdd] = useState(false);
+  const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [probingIds, setProbingIds] = useState<Set<string>>(new Set());
   const [probingAll, setProbingAll] = useState(false);
 
@@ -93,7 +117,7 @@ export function ServicesView({
   });
 
   const [name, setName] = useState('');
-  const [kind, setKind] = useState<ServiceKind>('web_app');
+  const [kind, setKind] = useState<ServiceKind>('domain');
   const [projectId, setProjectId] = useState('');
   const [url, setUrl] = useState('');
   const [port, setPort] = useState('');
@@ -106,11 +130,76 @@ export function ServicesView({
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
   const portConflicts = useMemo(() => detectPortConflicts(services), [services]);
 
+  const trackedHosts = useMemo(() => {
+    const set = new Set<string>();
+    for (const svc of services) {
+      const host = extractHost(svc.url);
+      if (host) set.add(host);
+    }
+    return set;
+  }, [services]);
+
+  const importableProjectUrls = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Array<{ project: RepoEntry; url: string; host: string }> = [];
+    for (const p of projects) {
+      const safe = safeExternalUrl(p.homepage);
+      if (!safe) continue;
+      const host = extractHost(safe);
+      if (!host || host === 'github.com' || host.endsWith('.github.com')) continue;
+      if (trackedHosts.has(host) || seen.has(host)) continue;
+      seen.add(host);
+      list.push({ project: p, url: safe, host });
+    }
+    return list;
+  }, [projects, trackedHosts]);
+
   const filtered = useMemo(() => {
     return services.filter((s) => (kindFilter === 'all' ? true : s.kind === kindFilter));
   }, [services, kindFilter]);
 
   const activeReport = activeScanDomain ? domainScans[activeScanDomain] ?? null : null;
+  const activeReportTracked = activeReport
+    ? trackedHosts.has(activeReport.domain.toLowerCase())
+    : false;
+
+  const resetForm = () => {
+    setEditingId(null);
+    setName('');
+    setKind('domain');
+    setProjectId('');
+    setUrl('');
+    setPort('');
+    setDockerImage('');
+    setContainerName('');
+    setExpiresAt('');
+    setProvider('');
+    setNotes('');
+  };
+
+  const openCreateForm = () => {
+    if (showForm && !editingId) {
+      setShowForm(false);
+      return;
+    }
+    resetForm();
+    setShowForm(true);
+  };
+
+  const openEditForm = (svc: ServiceEntry) => {
+    setEditingId(svc.id);
+    setName(svc.name);
+    setKind(svc.kind);
+    setProjectId(svc.projectId ?? '');
+    setUrl(svc.url ?? '');
+    setPort(svc.port ? String(svc.port) : '');
+    setDockerImage(svc.dockerImage ?? '');
+    setContainerName(svc.containerName ?? '');
+    setExpiresAt(svc.expiresAt ?? '');
+    setProvider(svc.provider ?? svc.registrar ?? '');
+    setNotes(svc.notes ?? '');
+    setShowForm(true);
+  };
 
   const probeOne = async (service: ServiceEntry) => {
     if (!service.url || isLocalhostUrl(service.url)) return;
@@ -197,48 +286,104 @@ export function ServicesView({
     }
   };
 
-  const handleAdd = (e: React.FormEvent) => {
+  const handleTrackActiveScan = () => {
+    if (!activeReport) return;
+    const sample: UptimeSample = {
+      checkedAt: activeReport.scannedAt,
+      ok: activeReport.http.ok,
+      statusCode: activeReport.http.statusCode,
+      latencyMs: activeReport.http.latencyMs,
+      error: activeReport.http.error,
+    };
+    onAddService({
+      name: activeReport.domain,
+      kind: 'domain',
+      url: activeReport.http.finalUrl || `https://${activeReport.domain}`,
+      expiresAt: activeReport.rdap.expiresAt,
+      sslExpiresAt: activeReport.tls.validTo ? activeReport.tls.validTo.slice(0, 10) : undefined,
+      sslIssuer: activeReport.tls.issuer,
+      registrar: activeReport.rdap.registrar,
+      lastProbeStatus: activeReport.http.ok ? 'reachable' : 'unreachable',
+      lastProbeCode: activeReport.http.statusCode,
+      lastProbeMs: activeReport.http.latencyMs,
+      lastProbedAt: activeReport.scannedAt,
+      uptimeHistory: [sample],
+    });
+  };
+
+  const handleImportProjectUrls = () => {
+    for (const item of importableProjectUrls) {
+      onAddService({
+        name: item.host,
+        kind: 'web_app',
+        projectId: item.project.id,
+        url: item.url,
+        notes: `Importé depuis le projet ${item.project.name}`,
+      });
+    }
+  };
+
+  const handleSubmitForm = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
     const parsedPort = port.trim() ? Number.parseInt(port.trim(), 10) : undefined;
-    onAddService({
+    const normalizedUrl = url.trim()
+      ? /^https?:\/\//i.test(url.trim())
+        ? url.trim()
+        : `https://${url.trim()}`
+      : undefined;
+
+    const payload: Omit<ServiceEntry, 'id'> = {
       name: name.trim(),
       kind,
       projectId: projectId || undefined,
-      url: url.trim() || undefined,
+      url: normalizedUrl,
       port: parsedPort && Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : undefined,
-      dockerImage: dockerImage.trim() || undefined,
-      containerName: containerName.trim() || undefined,
-      expiresAt: expiresAt || undefined,
+      dockerImage: kind === 'docker' ? dockerImage.trim() || undefined : undefined,
+      containerName: kind === 'docker' ? containerName.trim() || undefined : undefined,
+      expiresAt: kind === 'domain' ? expiresAt || undefined : undefined,
       provider: provider.trim() || undefined,
       notes: notes.trim() || undefined,
-    });
-    setName('');
-    setUrl('');
-    setPort('');
-    setDockerImage('');
-    setContainerName('');
-    setExpiresAt('');
-    setProvider('');
-    setNotes('');
-    setShowAdd(false);
+    };
+
+    if (editingId) {
+      onUpdateService(editingId, payload);
+    } else {
+      onAddService(payload);
+    }
+
+    resetForm();
+    setShowForm(false);
   };
 
   const cachedDomainKeys = Object.keys(domainScans);
+  const showPortField = kind !== 'domain';
+  const showDockerFields = kind === 'docker';
+  const showExpiryField = kind === 'domain';
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-[var(--mr-text-primary)]">
-            Services, Domaines & Uptime
-          </h1>
-          <p className="mt-1 text-sm text-[var(--mr-text-secondary)]">
-            Scanner serveur DNS / SSL / HTTP / RDAP, historique d’uptime multi-appareils, ports locaux et Docker.
-          </p>
-        </div>
+      <PageHeader>
+        <PageHeaderMain>
+          <PageHeaderTitle>Services, Domaines &amp; Uptime</PageHeaderTitle>
+          <PageHeaderDescription>
+            Surveille tes domaines, sites web, APIs, ports locaux, conteneurs Docker et bases de données — chaque entrée est modifiable ou supprimable.
+          </PageHeaderDescription>
+        </PageHeaderMain>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <PageHeaderActions>
+          {importableProjectUrls.length > 0 && (
+            <Tooltip content={importableProjectUrls.map((x) => x.host).join(', ')}>
+              <Button
+                size="sm"
+                variant="outline"
+                iconLeading={<Download className="h-3.5 w-3.5" />}
+                onClick={handleImportProjectUrls}
+              >
+                Importer depuis projets ({importableProjectUrls.length})
+              </Button>
+            </Tooltip>
+          )}
           <Button
             size="sm"
             variant="outline"
@@ -246,29 +391,29 @@ export function ServicesView({
             iconLeading={<Activity className="h-3.5 w-3.5" />}
             onClick={() => void handleProbeAll()}
           >
-            {probingAll ? 'Sonde serveur…' : 'Tout sonder (serveur)'}
+            {probingAll ? 'Sonde…' : 'Tout sonder'}
           </Button>
           <Button
             size="sm"
             variant="primary"
             iconLeading={<Plus className="h-3.5 w-3.5" />}
-            onClick={() => setShowAdd((v) => !v)}
+            onClick={openCreateForm}
           >
-            Ajouter un service
+            Ajouter
           </Button>
-        </div>
-      </div>
+        </PageHeaderActions>
+      </PageHeader>
 
       {/* Real Server-Side Domain Scanner */}
-      <Card padding="md">
+      <Card padding="md" className="space-y-3.5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--mr-text-primary)]">
               <Radar className="h-4 w-4 text-[var(--mr-text-secondary)]" />
-              <span>Scanner de domaine (DNS · SSL · HTTP · RDAP)</span>
+              <span>Scanner un domaine (DNS · SSL · HTTP · RDAP)</span>
             </h2>
             <p className="mt-0.5 text-xs text-[var(--mr-text-secondary)]">
-              Interroge directement les DNS, le handshake TLS 443, les en-têtes sécurité et le registrar depuis le serveur.
+              Teste n’importe quel domaine public et ajoute-le en 1 clic à ton suivi.
             </p>
           </div>
 
@@ -284,7 +429,7 @@ export function ServicesView({
                 size="sm"
                 value={scanInput}
                 onChange={(e) => setScanInput(e.target.value)}
-                placeholder="monority.dev ou mory.monority.dev"
+                placeholder="ex: mon-site.fr ou api.exemple.com"
                 inputClassName="font-mono"
               />
             </div>
@@ -302,22 +447,38 @@ export function ServicesView({
         </div>
 
         {cachedDomainKeys.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--mr-border-subtle)] pt-3">
-            <span className="text-[11px] text-[var(--mr-text-tertiary)]">Derniers scans :</span>
-            {cachedDomainKeys.map((dom) => (
-              <Button
-                key={dom}
-                size="sm"
-                variant={activeScanDomain === dom ? 'primary' : 'ghost'}
-                onClick={() => {
-                  setActiveScanDomain(dom);
-                  setScanInput(dom);
-                }}
-              >
-                {dom}
-              </Button>
-            ))}
-          </div>
+          <>
+            <Divider />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-[var(--mr-text-tertiary)]">Derniers scans :</span>
+                {cachedDomainKeys.map((dom) => (
+                  <Button
+                    key={dom}
+                    size="sm"
+                    variant={activeScanDomain === dom ? 'secondary' : 'ghost'}
+                    onClick={() => {
+                      setActiveScanDomain(dom);
+                      setScanInput(dom);
+                    }}
+                  >
+                    {dom}
+                  </Button>
+                ))}
+              </div>
+
+              {activeReport && !activeReportTracked && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  iconLeading={<BookmarkPlus className="h-3.5 w-3.5" />}
+                  onClick={handleTrackActiveScan}
+                >
+                  Suivre {activeReport.domain}
+                </Button>
+              )}
+            </div>
+          </>
         )}
 
         {scanError && <Callout size="sm" tone="danger" description={scanError} />}
@@ -327,21 +488,27 @@ export function ServicesView({
             <div className="space-y-1.5 text-xs">
               <p className="font-semibold text-[var(--mr-text-primary)]">Certificat SSL / TLS</p>
               {activeReport.tls.error ? (
-                <p className="text-rose-600 dark:text-rose-400">{activeReport.tls.error}</p>
+                <Badge size="sm" tone="danger">
+                  {activeReport.tls.error}
+                </Badge>
               ) : (
                 <>
-                  <p
-                    className={`font-medium ${
-                      (activeReport.tls.daysRemaining ?? 0) <= 14
-                        ? 'text-rose-600 dark:text-rose-400'
-                        : 'text-emerald-600 dark:text-emerald-400'
-                    }`}
-                  >
-                    {activeReport.tls.valid ? 'Valide' : 'Expiré'} ·{' '}
-                    <span className="font-mono tabular-nums">
-                      {activeReport.tls.daysRemaining ?? '—'} j restants
-                    </span>
-                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge
+                      size="sm"
+                      dot
+                      tone={
+                        !activeReport.tls.valid || (activeReport.tls.daysRemaining ?? 0) <= 14
+                          ? 'danger'
+                          : (activeReport.tls.daysRemaining ?? 999) <= 30
+                            ? 'warning'
+                            : 'success'
+                      }
+                    >
+                      {activeReport.tls.valid ? 'Valide' : 'Expiré'} ·{' '}
+                      {activeReport.tls.daysRemaining ?? '—'} j
+                    </Badge>
+                  </div>
                   <p className="text-[var(--mr-text-secondary)]">
                     Émetteur : {activeReport.tls.issuer || '—'}
                   </p>
@@ -355,23 +522,31 @@ export function ServicesView({
 
             <div className="space-y-1.5 text-xs">
               <p className="font-semibold text-[var(--mr-text-primary)]">
-                HTTP & En-têtes sécurité
+                HTTP &amp; En-têtes sécurité
               </p>
-              <p
-                className={`font-mono font-medium tabular-nums ${
-                  activeReport.http.ok
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-rose-600 dark:text-rose-400'
-                }`}
-              >
-                HTTP {activeReport.http.statusCode || 'ERR'} · {activeReport.http.latencyMs} ms
-              </p>
-              <p className="text-[var(--mr-text-secondary)]">
-                Sécurité :{' '}
-                <span className="font-mono tabular-nums">{activeReport.http.securityScore}/5</span>
-                {activeReport.http.serverHeader ? ` · ${activeReport.http.serverHeader}` : ''}
-              </p>
-              <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge size="sm" dot tone={activeReport.http.ok ? 'success' : 'danger'}>
+                  HTTP {activeReport.http.statusCode || 'ERR'} · {activeReport.http.latencyMs} ms
+                </Badge>
+                <Badge
+                  size="sm"
+                  tone={
+                    activeReport.http.securityScore >= 4
+                      ? 'success'
+                      : activeReport.http.securityScore >= 2
+                        ? 'warning'
+                        : 'danger'
+                  }
+                >
+                  Score {activeReport.http.securityScore}/5
+                </Badge>
+              </div>
+              {activeReport.http.serverHeader && (
+                <p className="text-[11px] text-[var(--mr-text-secondary)]">
+                  Serveur : {activeReport.http.serverHeader}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-1 pt-0.5">
                 {(
                   [
                     ['HSTS', activeReport.http.securityHeaders.hsts],
@@ -380,16 +555,9 @@ export function ServicesView({
                     ['X-Frame', activeReport.http.securityHeaders.xFrameOptions],
                   ] as const
                 ).map(([lbl, ok]) => (
-                  <span
-                    key={lbl}
-                    className={
-                      ok
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : 'text-[var(--mr-text-tertiary)]'
-                    }
-                  >
+                  <Badge key={lbl} size="sm" variant="outline" tone={ok ? 'success' : 'neutral'}>
                     {ok ? '✓' : '×'} {lbl}
-                  </span>
+                  </Badge>
                 ))}
               </div>
             </div>
@@ -407,27 +575,36 @@ export function ServicesView({
               <p className="truncate font-mono text-[11px] text-[var(--mr-text-tertiary)]">
                 NS : {activeReport.dns.ns.slice(0, 2).join(', ') || '—'}
               </p>
-              <p className="text-[11px] text-[var(--mr-text-secondary)]">
-                Mail : {activeReport.dns.mx.length} MX ·{' '}
-                <span className={activeReport.dns.hasSpf ? 'text-emerald-600 dark:text-emerald-400' : ''}>
+              <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                <Badge size="sm" variant="outline" tone="neutral">
+                  {activeReport.dns.mx.length} MX
+                </Badge>
+                <Badge
+                  size="sm"
+                  variant="outline"
+                  tone={activeReport.dns.hasSpf ? 'success' : 'neutral'}
+                >
                   {activeReport.dns.hasSpf ? '✓ SPF' : '× SPF'}
-                </span>{' '}
-                ·{' '}
-                <span className={activeReport.dns.hasDmarc ? 'text-emerald-600 dark:text-emerald-400' : ''}>
+                </Badge>
+                <Badge
+                  size="sm"
+                  variant="outline"
+                  tone={activeReport.dns.hasDmarc ? 'success' : 'neutral'}
+                >
                   {activeReport.dns.hasDmarc ? '✓ DMARC' : '× DMARC'}
-                </span>
-              </p>
+                </Badge>
+              </div>
             </div>
 
             <div className="space-y-1.5 text-xs">
               <p className="font-semibold text-[var(--mr-text-primary)]">
-                Registrar & Expiration (RDAP)
+                Registrar &amp; Expiration (RDAP)
               </p>
               {activeReport.rdap.error ? (
                 <p className="text-[var(--mr-text-secondary)]">{activeReport.rdap.error}</p>
               ) : (
                 <>
-                  <p className="text-[var(--mr-text-primary)]">
+                  <p className="font-medium text-[var(--mr-text-primary)]">
                     {activeReport.rdap.registrar || 'Registrar non publié'}
                   </p>
                   <p className="font-mono text-[11px] tabular-nums text-[var(--mr-text-secondary)]">
@@ -437,7 +614,7 @@ export function ServicesView({
                       : ''}
                   </p>
                   <p className="text-[11px] text-[var(--mr-text-tertiary)]">
-                    Scanné le {formatRelativeDate(activeReport.scannedAt)}
+                    Scanné {formatRelativeDate(activeReport.scannedAt)}
                   </p>
                 </>
               )}
@@ -458,21 +635,29 @@ export function ServicesView({
         />
       )}
 
-      {/* Add form */}
-      {showAdd && (
-        <Card padding="md">
-          <form onSubmit={handleAdd} className="grid grid-cols-1 gap-3 sm:grid-cols-6">
-            <div className="sm:col-span-3">
-              <Input
-                size="sm"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Nom (ex. api.monority.dev ou Postgres local)"
-                required
-              />
-            </div>
-            <div className="sm:col-span-1">
+      {/* Adaptive Add / Edit Form */}
+      {showForm && (
+        <Card padding="md" className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
+              {editingId ? 'Modifier le service' : 'Ajouter un domaine ou service'}
+            </h2>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                resetForm();
+                setShowForm(false);
+              }}
+            >
+              Fermer
+            </Button>
+          </div>
+
+          <form onSubmit={handleSubmitForm} className="grid grid-cols-1 gap-3 sm:grid-cols-6">
+            <div className="sm:col-span-2">
               <Select
+                label="Type"
                 size="sm"
                 value={kind}
                 onChange={(e) => setKind(e.target.value as ServiceKind)}
@@ -483,85 +668,132 @@ export function ServicesView({
               />
             </div>
             <div className="sm:col-span-2">
+              <Input
+                label="Nom"
+                size="sm"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={
+                  kind === 'domain'
+                    ? 'ex. mon-domaine.dev'
+                    : kind === 'api'
+                      ? 'ex. API Stripe / Backend'
+                      : kind === 'database'
+                        ? 'ex. Postgres Prod'
+                        : kind === 'docker'
+                          ? 'ex. Redis Cache'
+                          : 'ex. Mon app web'
+                }
+                required
+              />
+            </div>
+            <div className="sm:col-span-2">
               <Select
+                label="Projet lié (optionnel)"
                 size="sm"
                 value={projectId}
                 onChange={(e) => setProjectId(e.target.value)}
                 options={[
-                  { value: '', label: 'Projet lié (optionnel)' },
+                  { value: '', label: 'Aucun projet lié' },
                   ...projects.map((p) => ({ value: p.id, label: p.name })),
                 ]}
               />
             </div>
-            <div className="sm:col-span-3">
+
+            <div className={showPortField ? 'sm:col-span-3' : 'sm:col-span-4'}>
               <Input
+                label={kind === 'database' ? 'Hôte / URL de connexion (sans mot de passe)' : 'URL'}
                 size="sm"
-                type="url"
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
-                placeholder="URL (https://... ou http://localhost:4173)"
+                placeholder={
+                  kind === 'local_port'
+                    ? 'http://localhost:4173'
+                    : kind === 'api'
+                      ? 'https://api.exemple.com/health'
+                      : 'https://exemple.com'
+                }
                 inputClassName="font-mono"
               />
             </div>
-            <div className="sm:col-span-1">
-              <Input
-                size="sm"
-                type="number"
-                min={1}
-                max={65535}
-                value={port}
-                onChange={(e) => setPort(e.target.value)}
-                placeholder="Port (4173)"
-                inputClassName="font-mono"
-              />
-            </div>
+
+            {showPortField && (
+              <div className="sm:col-span-1">
+                <Input
+                  label="Port"
+                  size="sm"
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={port}
+                  onChange={(e) => setPort(e.target.value)}
+                  placeholder="4173"
+                  inputClassName="font-mono"
+                />
+              </div>
+            )}
+
+            {showExpiryField && (
+              <div className="sm:col-span-2">
+                <Input
+                  label="Expiration domaine (optionnel)"
+                  size="sm"
+                  type="date"
+                  value={expiresAt}
+                  onChange={(e) => setExpiresAt(e.target.value)}
+                />
+              </div>
+            )}
+
             <div className="sm:col-span-2">
               <Input
-                size="sm"
-                type="date"
-                value={expiresAt}
-                onChange={(e) => setExpiresAt(e.target.value)}
-                title="Date d’expiration du domaine"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <Input
-                size="sm"
-                value={dockerImage}
-                onChange={(e) => setDockerImage(e.target.value)}
-                placeholder="Image Docker (ghcr.io/...)"
-                inputClassName="font-mono"
-              />
-            </div>
-            <div className="sm:col-span-1">
-              <Input
-                size="sm"
-                value={containerName}
-                onChange={(e) => setContainerName(e.target.value)}
-                placeholder="Conteneur"
-                inputClassName="font-mono"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <Input
+                label="Hébergeur / Registrar"
                 size="sm"
                 value={provider}
                 onChange={(e) => setProvider(e.target.value)}
-                placeholder="Hébergeur / Registrar (Cloudflare, OVH…)"
+                placeholder="Cloudflare, OVH, Vercel, Local…"
               />
             </div>
-            <div>
-              <Button type="submit" size="sm" variant="primary" fullWidth>
-                Ajouter
-              </Button>
-            </div>
-            <div className="sm:col-span-6">
+
+            {showDockerFields && (
+              <>
+                <div className="sm:col-span-2">
+                  <Input
+                    label="Image Docker"
+                    size="sm"
+                    value={dockerImage}
+                    onChange={(e) => setDockerImage(e.target.value)}
+                    placeholder="ghcr.io/owner/app:latest"
+                    inputClassName="font-mono"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <Input
+                    label="Nom du conteneur"
+                    size="sm"
+                    value={containerName}
+                    onChange={(e) => setContainerName(e.target.value)}
+                    placeholder="mon-conteneur"
+                    inputClassName="font-mono"
+                  />
+                </div>
+              </>
+            )}
+
+            <div className="sm:col-span-4">
               <Input
+                label="Notes"
                 size="sm"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Notes (volume Docker, reverse proxy, DNS…)"
+                placeholder="Reverse proxy, volumes, renouvellement, endpoint de santé…"
               />
+            </div>
+
+            <div className="flex items-end sm:col-span-2">
+              <Button type="submit" size="sm" variant="primary" fullWidth>
+                {editingId ? 'Enregistrer' : 'Ajouter au suivi'}
+              </Button>
             </div>
           </form>
         </Card>
@@ -576,7 +808,8 @@ export function ServicesView({
           { value: 'all', label: `Tout (${services.length})` },
           { value: 'domain', label: 'Domaines' },
           { value: 'web_app', label: 'Apps Web' },
-          { value: 'local_port', label: 'Ports locaux' },
+          { value: 'api', label: 'APIs' },
+          { value: 'local_port', label: 'Ports' },
           { value: 'docker', label: 'Docker' },
           { value: 'database', label: 'Bases' },
         ]}
@@ -589,7 +822,12 @@ export function ServicesView({
             <EmptyState
               icon={<Server className="h-6 w-6 text-[var(--mr-text-tertiary)]" />}
               title="Aucun service dans cette catégorie"
-              description="Ajoute un domaine, un port local ou un conteneur Docker à surveiller."
+              description="Ajoute un domaine, une API, un port local, un conteneur Docker ou une base de données à surveiller."
+              action={
+                <Button size="sm" variant="outline" onClick={openCreateForm}>
+                  Ajouter un service
+                </Button>
+              }
             />
           </div>
         ) : (
@@ -600,8 +838,8 @@ export function ServicesView({
                   <th className="px-4 py-2.5 font-medium">Service</th>
                   <th className="px-4 py-2.5 font-medium">Cible / Docker</th>
                   <th className="px-4 py-2.5 font-medium">Port</th>
-                  <th className="px-4 py-2.5 font-medium">Uptime & Latence</th>
-                  <th className="px-4 py-2.5 font-medium">SSL & Domaine</th>
+                  <th className="px-4 py-2.5 font-medium">Uptime &amp; Latence</th>
+                  <th className="px-4 py-2.5 font-medium">SSL &amp; Domaine</th>
                   <th className="px-4 py-2.5 text-right font-medium">Actions</th>
                 </tr>
               </thead>
@@ -628,16 +866,24 @@ export function ServicesView({
                   return (
                     <tr
                       key={svc.id}
-                      className="transition-colors hover:bg-[var(--mr-bg-sunken)]"
+                      className="transition-colors hover:bg-[var(--mr-bg-sunken)]/60"
                     >
                       <td className="px-4 py-3">
-                        <p className="font-medium text-[var(--mr-text-primary)]">{svc.name}</p>
-                        <p className="text-[11px] text-[var(--mr-text-secondary)]">
-                          {KIND_LABELS[svc.kind]}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-medium text-[var(--mr-text-primary)]">
+                            {svc.name}
+                          </span>
+                          <Badge size="sm" tone={KIND_TONES[svc.kind]}>
+                            {KIND_LABELS[svc.kind]}
+                          </Badge>
+                        </div>
+                        <p className="mt-1 text-[11px] text-[var(--mr-text-secondary)]">
                           {svc.projectId && projectMap.get(svc.projectId)
-                            ? ` · ${projectMap.get(svc.projectId)}`
+                            ? projectMap.get(svc.projectId)
+                            : 'Indépendant'}
+                          {svc.registrar || svc.provider
+                            ? ` · ${svc.registrar || svc.provider}`
                             : ''}
-                          {svc.registrar || svc.provider ? ` · ${svc.registrar || svc.provider}` : ''}
                         </p>
                       </td>
                       <td className="px-4 py-3">
@@ -663,43 +909,44 @@ export function ServicesView({
                       </td>
                       <td className="px-4 py-3 font-mono tabular-nums">
                         {svc.port ? (
-                          <span
-                            className={
-                              conflict
-                                ? 'font-semibold text-rose-600 dark:text-rose-400'
-                                : 'text-[var(--mr-text-primary)]'
-                            }
-                          >
-                            :{svc.port}
-                            {conflict ? ' !' : ''}
-                          </span>
+                          conflict ? (
+                            <Badge size="sm" tone="danger">
+                              :{svc.port} · Conflit
+                            </Badge>
+                          ) : (
+                            <Badge size="sm" variant="outline" tone="neutral">
+                              :{svc.port}
+                            </Badge>
+                          )
                         ) : (
                           <span className="text-[var(--mr-text-tertiary)]">—</span>
                         )}
                       </td>
                       <td className="px-4 py-3">
                         {!publicHost ? (
-                          <span className="text-[var(--mr-text-tertiary)]">Local uniquement</span>
+                          <Badge size="sm" variant="outline" tone="neutral">
+                            Local
+                          </Badge>
                         ) : history.length === 0 ? (
-                          <span className="text-[var(--mr-text-tertiary)]">Non sondé</span>
+                          <Badge size="sm" tone="neutral">
+                            Non sondé
+                          </Badge>
                         ) : (
-                          <div className="space-y-1">
-                            <div className="flex items-center gap-1.5 font-mono text-[11px] tabular-nums">
-                              {svc.lastProbeStatus === 'reachable' ? (
-                                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                              ) : (
-                                <XCircle className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
-                              )}
-                              <span
-                                className={
-                                  svc.lastProbeStatus === 'reachable'
-                                    ? 'font-medium text-emerald-600 dark:text-emerald-400'
-                                    : 'font-medium text-rose-600 dark:text-rose-400'
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] tabular-nums">
+                              <StatusDot
+                                size="sm"
+                                tone={svc.lastProbeStatus === 'reachable' ? 'success' : 'danger'}
+                                label={
+                                  svc.lastProbeStatus === 'reachable' ? 'En ligne' : 'Injoignable'
                                 }
+                              />
+                              <Badge
+                                size="sm"
+                                tone={svc.lastProbeStatus === 'reachable' ? 'success' : 'danger'}
                               >
                                 {svc.lastProbeCode ? `HTTP ${svc.lastProbeCode}` : 'ERR'}
-                              </span>
-                              <span className="text-[var(--mr-text-tertiary)]">·</span>
+                              </Badge>
                               <span className="text-[var(--mr-text-primary)]">{uptimePct}%</span>
                               <span className="text-[var(--mr-text-tertiary)]">·</span>
                               <span className="text-[var(--mr-text-secondary)]">{avgMs} ms</span>
@@ -717,31 +964,25 @@ export function ServicesView({
                         )}
                       </td>
                       <td className="px-4 py-3 font-mono text-[11px] tabular-nums">
-                        <div className="space-y-0.5">
+                        <div className="flex flex-col items-start gap-1">
                           {sslDays !== null ? (
-                            <p
-                              className={
-                                sslDays <= 14
-                                  ? 'font-semibold text-rose-600 dark:text-rose-400'
-                                  : 'text-emerald-600 dark:text-emerald-400'
-                              }
+                            <Badge
+                              size="sm"
+                              tone={sslDays <= 14 ? 'danger' : sslDays <= 30 ? 'warning' : 'success'}
+                              iconLeading={<ShieldCheck className="h-3 w-3" />}
                             >
-                              <ShieldCheck className="mr-1 inline h-3 w-3 align-[-2px]" />
-                              SSL : {sslDays} j
-                            </p>
+                              SSL · {sslDays} j
+                            </Badge>
                           ) : null}
                           {expDays !== null ? (
-                            <p
-                              className={
-                                expDays <= 14
-                                  ? 'font-semibold text-rose-600 dark:text-rose-400'
-                                  : expDays <= 30
-                                    ? 'font-medium text-amber-600 dark:text-amber-400'
-                                    : 'text-[var(--mr-text-secondary)]'
+                            <Badge
+                              size="sm"
+                              tone={
+                                expDays <= 14 ? 'danger' : expDays <= 30 ? 'warning' : 'neutral'
                               }
                             >
-                              Domaine : {expDays < 0 ? 'Expiré' : `${expDays} j`}
-                            </p>
+                              Domaine · {expDays < 0 ? 'Expiré' : `${expDays} j`}
+                            </Badge>
                           ) : sslDays === null ? (
                             <span className="text-[var(--mr-text-tertiary)]">—</span>
                           ) : null}
@@ -751,38 +992,51 @@ export function ServicesView({
                         <div className="inline-flex items-center gap-1">
                           {publicHost && (
                             <>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                iconOnly
-                                disabled={scanningDomain}
-                                onClick={() => void runDomainScan(publicHost, svc)}
-                                title="Scanner DNS, SSL, HTTP et RDAP"
-                                aria-label={`Scanner ${svc.name}`}
-                                iconLeading={<Radar className="h-3.5 w-3.5" />}
-                              />
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                iconOnly
-                                loading={probing}
-                                onClick={() => void probeOne(svc)}
-                                title="Sonder l’uptime côté serveur"
-                                aria-label={`Sonder ${svc.name}`}
-                                iconLeading={<RefreshCw className="h-3.5 w-3.5" />}
-                              />
+                              <Tooltip content="Scanner DNS, SSL, HTTP et RDAP">
+                                <IconButton
+                                  size="sm"
+                                  variant="ghost"
+                                  disabled={scanningDomain}
+                                  onClick={() => void runDomainScan(publicHost, svc)}
+                                  label={`Scanner ${svc.name}`}
+                                >
+                                  <Radar className="h-3.5 w-3.5" />
+                                </IconButton>
+                              </Tooltip>
+                              <Tooltip content="Sonder l’uptime côté serveur">
+                                <IconButton
+                                  size="sm"
+                                  variant="ghost"
+                                  loading={probing}
+                                  onClick={() => void probeOne(svc)}
+                                  label={`Sonder ${svc.name}`}
+                                >
+                                  <RefreshCw className="h-3.5 w-3.5" />
+                                </IconButton>
+                              </Tooltip>
                             </>
                           )}
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            tone="danger"
-                            iconOnly
-                            onClick={() => onDeleteService(svc.id)}
-                            title="Supprimer"
-                            aria-label={`Supprimer ${svc.name}`}
-                            iconLeading={<Trash2 className="h-3.5 w-3.5" />}
-                          />
+                          <Tooltip content="Modifier ce service">
+                            <IconButton
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => openEditForm(svc)}
+                              label={`Modifier ${svc.name}`}
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </IconButton>
+                          </Tooltip>
+                          <Tooltip content="Supprimer ce service">
+                            <IconButton
+                              size="sm"
+                              variant="ghost"
+                              tone="danger"
+                              onClick={() => onDeleteService(svc.id)}
+                              label={`Supprimer ${svc.name}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </IconButton>
+                          </Tooltip>
                         </div>
                       </td>
                     </tr>

@@ -8,13 +8,23 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
+import { Badge, type BadgeTone } from '@monority/ui/badge';
 import { Button } from '@monority/ui/button';
 import { Callout } from '@monority/ui/callout';
 import { Card } from '@monority/ui/card';
 import { CopyButton } from '@monority/ui/copy-button';
 import { EmptyState } from '@monority/ui/empty-state';
+import { MetricGrid } from '@monority/ui/metric-grid';
+import {
+  PageHeader,
+  PageHeaderActions,
+  PageHeaderDescription,
+  PageHeaderMain,
+  PageHeaderTitle,
+} from '@monority/ui/page-header';
 import { SegmentedControl } from '@monority/ui/segmented-control';
 import { Select } from '@monority/ui/select';
+import { StatCard } from '@monority/ui/stat-card';
 import { Textarea } from '@monority/ui/textarea';
 import {
   auditDependenciesAgainstNpm,
@@ -45,6 +55,14 @@ const UPDATE_LABELS: Record<DepUpdateKind, string> = {
   unknown: 'Non vérifié',
 };
 
+const UPDATE_TONES: Record<DepUpdateKind, BadgeTone> = {
+  major: 'danger',
+  minor: 'warning',
+  patch: 'warning',
+  up_to_date: 'success',
+  unknown: 'neutral',
+};
+
 const SEV_LABELS: Record<VulnSeverity, string> = {
   critical: 'Critique',
   high: 'Haute',
@@ -69,7 +87,7 @@ export function DependenciesView({
   onSaveProjectDeps,
   onOpenLocalScanner,
 }: DependenciesViewProps) {
-  const [selectedProjectId, setSelectedProjectId] = useState<string>(projects[0]?.id ?? '__all__');
+  const [selectedProjectId, setSelectedProjectId] = useState<string>('__all__');
   const [severityFilter, setSeverityFilter] = useState<'all' | 'cve' | 'outdated' | 'major' | 'ok'>(
     'all'
   );
@@ -95,7 +113,7 @@ export function DependenciesView({
   const activeProject =
     selectedProjectId === '__all__'
       ? null
-      : projects.find((p) => p.id === selectedProjectId) ?? projects[0] ?? null;
+      : projects.find((p) => p.id === selectedProjectId) ?? null;
 
   const allRows = useMemo(() => {
     const targetProjects =
@@ -202,10 +220,10 @@ export function DependenciesView({
 
     setAuditingLocal(true);
     setProgress({ done: 0, total: depsToAudit.length });
-    const withNpm = await auditDependenciesAgainstNpm(depsToAudit, (done, total) =>
+    const withLatest = await auditDependenciesAgainstNpm(depsToAudit, (done, total) =>
       setProgress({ done, total })
     );
-    const osvRes = await auditVulnerabilitiesOsv(withNpm);
+    const osvRes = await auditVulnerabilitiesOsv(withLatest);
 
     // Merge with existing deps from other ecosystem so Rust + npm coexist on Tauri projects
     const existingOtherEco = (target.dependencies ?? []).filter(
@@ -235,24 +253,23 @@ export function DependenciesView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="font-display text-2xl font-semibold tracking-tight text-[var(--mr-text-primary)]">
-            Dépendances & Sécurité CVE
-          </h1>
-          <p className="mt-1 text-sm text-[var(--mr-text-secondary)]">
-            Versions npm en direct + détection des failles connues (OSV.dev) pour npm et Rust/Cargo.
-          </p>
-        </div>
+      <PageHeader>
+        <PageHeaderMain>
+          <PageHeaderTitle>Dépendances &amp; Sécurité CVE</PageHeaderTitle>
+          <PageHeaderDescription>
+            Lit tes <code className="font-mono text-xs">package.json</code> et{' '}
+            <code className="font-mono text-xs">Cargo.toml</code> (GitHub ou dossier PC), compare sur npm &amp; crates.io et vérifie les failles sur OSV.dev.
+          </PageHeaderDescription>
+        </PageHeaderMain>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <PageHeaderActions>
           <Button
             variant="outline"
             size="sm"
             iconLeading={<FolderSearch className="h-3.5 w-3.5" />}
             onClick={() => onOpenLocalScanner(activeProject?.id)}
           >
-            Scanner un dossier
+            Scanner PC
           </Button>
           <Button
             variant={showPasteModal ? 'secondary' : 'outline'}
@@ -269,21 +286,56 @@ export function DependenciesView({
             iconLeading={<RefreshCw className="h-3.5 w-3.5" />}
             onClick={onAuditAllProjects}
           >
-            {auditingAll ? 'Audit en cours…' : 'Auditer tout (npm + OSV)'}
+            {auditingAll ? 'Audit en cours…' : 'Auditer tout'}
           </Button>
-        </div>
-      </div>
+        </PageHeaderActions>
+      </PageHeader>
+
+      <MetricGrid columns={4} variant="cards" gap="md">
+        <StatCard
+          label="Paquets analysés"
+          value={stats.total}
+          description="npm & crates.io"
+          tone="neutral"
+        />
+        <StatCard
+          label="Failles CVE (OSV.dev)"
+          value={stats.totalVulns}
+          description={
+            stats.totalVulns > 0
+              ? `${stats.cveDeps} paquet${stats.cveDeps > 1 ? 's' : ''} touché${stats.cveDeps > 1 ? 's' : ''}`
+              : 'Aucune faille connue'
+          }
+          tone={stats.totalVulns > 0 ? 'danger' : 'success'}
+        />
+        <StatCard
+          label="MAJ majeures"
+          value={stats.major}
+          description={`${stats.minorPatch} mineures / patch`}
+          tone={stats.major > 0 ? 'warning' : 'neutral'}
+        />
+        <StatCard
+          label="Paquets à jour"
+          value={stats.ok}
+          description={
+            stats.total > 0
+              ? `${Math.round((stats.ok / stats.total) * 100)}% du total`
+              : 'Aucun audit lancé'
+          }
+          tone={stats.ok > 0 ? 'success' : 'neutral'}
+        />
+      </MetricGrid>
 
       {/* Paste/Upload Panel */}
       {showPasteModal && (
-        <Card padding="md">
+        <Card padding="md" className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
-                Importer un manifeste local ({activeProject?.name ?? projects[0]?.name})
+                Analyser un manifeste ({activeProject?.name ?? projects[0]?.name})
               </h2>
               <p className="text-xs text-[var(--mr-text-secondary)]">
-                Utile pour les dépôts privés : colle ou charge package.json ou Cargo.toml.
+                Colle ou charge un fichier package.json ou Cargo.toml pour vérifier ses versions et CVE.
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -328,7 +380,9 @@ export function DependenciesView({
 
           <div className="flex items-center justify-between gap-2">
             <span className="font-mono text-xs text-[var(--mr-text-tertiary)]">
-              {progress ? `Vérification ${progress.done}/${progress.total}…` : 'Audit npm + OSV.dev inclus'}
+              {progress
+                ? `Vérification ${progress.done}/${progress.total}…`
+                : 'Audit npm / crates.io + OSV.dev inclus'}
             </span>
             <div className="flex items-center gap-2">
               <Button variant="ghost" size="sm" onClick={() => setShowPasteModal(false)}>
@@ -350,7 +404,7 @@ export function DependenciesView({
 
       {/* Filter toolbar */}
       <Card padding="sm">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-2">
             <div className="w-52">
               <Select
@@ -379,7 +433,7 @@ export function DependenciesView({
                   iconLeading={<RefreshCw className="h-3.5 w-3.5" />}
                   onClick={() => onAuditOneProject(activeProject.id)}
                 >
-                  Vérifier GitHub + npm
+                  Auditer ce projet
                 </Button>
                 <Button
                   variant="outline"
@@ -437,31 +491,44 @@ export function DependenciesView({
       {/* Results table */}
       <Card padding="none" className="overflow-hidden">
         {filteredRows.length === 0 ? (
-          <EmptyState
-            icon={<Package className="h-5 w-5" />}
-            title={
-              allRows.length === 0
-                ? 'Aucune dépendance encore auditée'
-                : 'Aucune dépendance pour ce filtre'
-            }
-            description={
-              allRows.length === 0
-                ? 'Lance l’audit GitHub pour tes dépôts publics ou scanne un dossier local pour tes projets privés (package.json et Cargo.toml).'
-                : 'Essaie un autre filtre d’état ou d’écosystème.'
-            }
-            action={
-              allRows.length === 0 ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  iconLeading={<FolderSearch className="h-3.5 w-3.5" />}
-                  onClick={() => onOpenLocalScanner(activeProject?.id)}
-                >
-                  Scanner un dossier PC
-                </Button>
-              ) : undefined
-            }
-          />
+          <div className="p-6">
+            <EmptyState
+              icon={<Package className="h-5 w-5" />}
+              title={
+                allRows.length === 0
+                  ? 'Aucune dépendance encore auditée'
+                  : 'Aucune dépendance pour ce filtre'
+              }
+              description={
+                allRows.length === 0
+                  ? 'Clique sur « Auditer tout » pour lire tes dépôts GitHub (publics et privés avec token), scanne un dossier PC, ou colle un package.json / Cargo.toml.'
+                  : 'Essaie un autre filtre d’état ou d’écosystème.'
+              }
+              action={
+                allRows.length === 0 ? (
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      loading={auditingAll}
+                      iconLeading={<RefreshCw className="h-3.5 w-3.5" />}
+                      onClick={onAuditAllProjects}
+                    >
+                      Auditer depuis GitHub
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      iconLeading={<FolderSearch className="h-3.5 w-3.5" />}
+                      onClick={() => onOpenLocalScanner(activeProject?.id)}
+                    >
+                      Scanner un dossier PC
+                    </Button>
+                  </div>
+                ) : undefined
+              }
+            />
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -473,7 +540,7 @@ export function DependenciesView({
                   )}
                   <th className="px-4 py-2.5 font-medium">Installée</th>
                   <th className="px-4 py-2.5 font-medium">Dernière</th>
-                  <th className="px-4 py-2.5 font-medium">Version</th>
+                  <th className="px-4 py-2.5 font-medium">Statut</th>
                   <th className="px-4 py-2.5 font-medium">Sécurité (OSV.dev)</th>
                   <th className="px-4 py-2.5 text-right font-medium">Vérifié</th>
                 </tr>
@@ -485,15 +552,26 @@ export function DependenciesView({
                   return (
                     <tr
                       key={`${project.id}-${eco}-${dep.name}-${idx}`}
-                      className="align-top hover:bg-[var(--mr-bg-sunken)]"
+                      className="align-top transition-colors hover:bg-[var(--mr-bg-sunken)]/60"
                     >
                       <td className="px-4 py-2.5">
-                        <p className="font-mono font-medium text-[var(--mr-text-primary)]">
-                          {dep.name}
-                        </p>
-                        <p className="text-[11px] text-[var(--mr-text-tertiary)]">
-                          {eco} · {dep.section === 'devDependencies' ? 'dev' : 'prod'}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono font-medium text-[var(--mr-text-primary)]">
+                            {dep.name}
+                          </span>
+                          <Badge
+                            size="sm"
+                            variant="outline"
+                            tone={eco === 'crates.io' ? 'warning' : 'info'}
+                          >
+                            {eco}
+                          </Badge>
+                          {dep.section === 'devDependencies' && (
+                            <Badge size="sm" tone="neutral">
+                              dev
+                            </Badge>
+                          )}
+                        </div>
                       </td>
                       {selectedProjectId === '__all__' && (
                         <td className="px-4 py-2.5 text-[var(--mr-text-secondary)]">
@@ -507,43 +585,36 @@ export function DependenciesView({
                         {dep.latestVersion ?? '—'}
                       </td>
                       <td className="px-4 py-2.5">
-                        <span
-                          className={`font-medium ${
-                            dep.updateKind === 'major'
-                              ? 'text-rose-600 dark:text-rose-400'
-                              : dep.updateKind === 'minor' || dep.updateKind === 'patch'
-                                ? 'text-amber-600 dark:text-amber-400'
-                                : dep.updateKind === 'up_to_date'
-                                  ? 'text-emerald-600 dark:text-emerald-400'
-                                  : 'text-[var(--mr-text-tertiary)]'
-                          }`}
-                        >
+                        <Badge size="sm" dot tone={UPDATE_TONES[dep.updateKind]}>
                           {UPDATE_LABELS[dep.updateKind]}
-                        </span>
+                        </Badge>
                       </td>
                       <td className="px-4 py-2.5">
                         {vulns.length === 0 ? (
-                          <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
-                            <ShieldCheck className="h-3.5 w-3.5" />
-                            <span>Aucune CVE</span>
-                          </span>
+                          <Badge
+                            size="sm"
+                            tone="success"
+                            iconLeading={<ShieldCheck className="h-3 w-3" />}
+                          >
+                            Aucune CVE
+                          </Badge>
                         ) : (
                           <div className="space-y-1.5">
                             {vulns.map((v) => {
                               const href = safeExternalUrl(v.url);
                               return (
                                 <div key={v.id} className="max-w-xs">
-                                  <div className="flex items-center gap-1.5">
-                                    <span
-                                      className={`font-medium ${
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <Badge
+                                      size="sm"
+                                      tone={
                                         v.severity === 'critical' || v.severity === 'high'
-                                          ? 'text-rose-600 dark:text-rose-400'
-                                          : 'text-amber-600 dark:text-amber-400'
-                                      }`}
+                                          ? 'danger'
+                                          : 'warning'
+                                      }
                                     >
                                       {SEV_LABELS[v.severity]}
-                                    </span>
-                                    <span className="text-[var(--mr-text-tertiary)]">·</span>
+                                    </Badge>
                                     {href ? (
                                       <a
                                         href={href}
@@ -560,7 +631,7 @@ export function DependenciesView({
                                       </span>
                                     )}
                                   </div>
-                                  <p className="line-clamp-2 text-[11px] text-[var(--mr-text-tertiary)]">
+                                  <p className="mt-0.5 line-clamp-2 text-[11px] text-[var(--mr-text-tertiary)]">
                                     {v.summary}
                                     {v.fixedVersion ? ` · Corrigé en ${v.fixedVersion}` : ''}
                                   </p>

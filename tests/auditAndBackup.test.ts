@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   classifySemverDiff,
+  computeProjectHealth,
   isLikelySecretKey,
   mergeParsedEnvVars,
   parseEnvFileContent,
@@ -20,7 +21,7 @@ import {
   matchProjectForScan,
   scanRawLocalFiles,
 } from '../src/lib/localScanner.ts';
-import type { RepoEntry } from '../src/types.ts';
+import type { EnvVarEntry, RepoEntry } from '../src/types.ts';
 
 describe('src/lib/cryptoVault — Web Crypto encrypted backups', () => {
   it('round-trips JSON snapshots with AES-256-GCM and rejects wrong passwords', async () => {
@@ -198,3 +199,62 @@ describe('PC <-> GitHub linking & duplicate detection', () => {
     assert.equal(pairs[0].githubProject.id, 'gh-horloge');
   });
 });
+
+describe('computeProjectHealth — structured actionable diagnostics', () => {
+  it('returns explicit actionable issues explaining why a project is flagged attention', () => {
+    const project = makeRepo({
+      id: 'proj-diag',
+      name: 'Monority Hub',
+      repo: 'monority/monority-hub',
+      installedVersion: '1.0.0',
+      latestVersion: '1.2.0',
+      syncError: 'Dépôt privé inaccessible : token GitHub manquant (401)',
+      dependencies: [
+        {
+          name: 'vite',
+          ecosystem: 'npm',
+          section: 'devDependencies',
+          currentSpec: '^7.0.0',
+          currentClean: '7.0.0',
+          latestVersion: '8.0.0',
+          updateKind: 'major',
+          vulnerabilities: [
+            {
+              id: 'GHSA-test-1234',
+              summary: 'Test advisory',
+              severity: 'high',
+              url: 'https://osv.dev/vulnerability/GHSA-test-1234',
+            },
+          ],
+        },
+      ],
+    });
+    const envVars: EnvVarEntry[] = [
+      {
+        id: 'env-1',
+        projectId: 'proj-diag',
+        key: 'GITHUB_TOKEN',
+        value: '',
+        scope: 'local',
+        required: true,
+        isSecret: true,
+        configured: false,
+        updatedAt: '2026-12-27T00:00:00Z',
+      },
+    ];
+
+    const health = computeProjectHealth(project, envVars);
+    assert.equal(health.status, 'attention');
+    assert.deepEqual(
+      health.issues.map((i) => ({ kind: i.kind, target: i.target })),
+      [
+        { kind: 'cve', target: 'dependencies' },
+        { kind: 'missing_env', target: 'env' },
+        { kind: 'major_deps', target: 'dependencies' },
+        { kind: 'version_behind', target: 'pc-sync' },
+        { kind: 'sync_error', target: 'github-auth' },
+      ]
+    );
+  });
+});
+

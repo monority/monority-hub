@@ -161,13 +161,59 @@ export async function fetchNpmLatestVersion(pkgName: string): Promise<string | n
   return req;
 }
 
+const cratesLatestCache = new Map<string, { value: string | null; expiresAt: number }>();
+const cratesInflight = new Map<string, Promise<string | null>>();
+
+export async function fetchCratesIoLatestVersion(crateName: string): Promise<string | null> {
+  if (!crateName || !/^[A-Za-z0-9_-]+$/.test(crateName)) return null;
+
+  const now = Date.now();
+  const cached = cratesLatestCache.get(crateName);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+
+  const pending = cratesInflight.get(crateName);
+  if (pending) return pending;
+
+  const req = (async () => {
+    const controller = new AbortController();
+    const timer = globalThis.setTimeout(() => controller.abort(), 4000);
+    try {
+      const res = await fetch(`https://crates.io/api/v1/crates/${encodeURIComponent(crateName)}`, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        cratesLatestCache.set(crateName, { value: null, expiresAt: Date.now() + 60_000 });
+        return null;
+      }
+      const data = (await res.json()) as {
+        crate?: { max_stable_version?: string | null; max_version?: string | null };
+      };
+      const rawVer = data.crate?.max_stable_version || data.crate?.max_version || null;
+      const value = rawVer ? String(rawVer) : null;
+      cratesLatestCache.set(crateName, { value, expiresAt: Date.now() + NPM_CACHE_TTL_MS });
+      return value;
+    } catch {
+      return null;
+    } finally {
+      globalThis.clearTimeout(timer);
+      cratesInflight.delete(crateName);
+    }
+  })();
+
+  cratesInflight.set(crateName, req);
+  return req;
+}
+
 export async function auditDependenciesAgainstNpm(
   deps: DependencyCheck[],
   onProgress?: (done: number, total: number) => void
 ): Promise<DependencyCheck[]> {
   const total = deps.length;
   const results: DependencyCheck[] = new Array(total);
-  const concurrency = 10;
+  const concurrency = 8;
   let cursor = 0;
   let completed = 0;
 
@@ -178,13 +224,17 @@ export async function auditDependenciesAgainstNpm(
       const item = deps[idx];
       const ecosystem = item.ecosystem ?? 'npm';
       const skipRegistry =
-        ecosystem !== 'npm' ||
         item.currentSpec.startsWith('workspace:') ||
         item.currentSpec.startsWith('file:') ||
         item.currentSpec.startsWith('git+') ||
         item.currentSpec.startsWith('http');
 
-      const latest = skipRegistry ? null : await fetchNpmLatestVersion(item.name);
+      const latest = skipRegistry
+        ? null
+        : ecosystem === 'crates.io'
+          ? await fetchCratesIoLatestVersion(item.name)
+          : await fetchNpmLatestVersion(item.name);
+
       results[idx] = {
         ...item,
         ecosystem,
@@ -470,18 +520,37 @@ export function formatEnvExport(entries: EnvVarEntry[], includeSecrets: boolean)
   return `${lines.join('\n')}\n`;
 }
 
+export type ProjectHealthIssueKind =
+  | 'cve'
+  | 'missing_env'
+  | 'major_deps'
+  | 'outdated_deps'
+  | 'version_behind'
+  | 'sync_error';
+
+export interface ProjectHealthIssue {
+  kind: ProjectHealthIssueKind;
+  severity: 'critical' | 'warning' | 'info';
+  title: string;
+  detail: string;
+  actionLabel: string;
+  target: 'dependencies' | 'env' | 'pc-sync' | 'sync' | 'github-auth';
+}
+
 export function computeProjectHealth(
   project: RepoEntry,
   envVars: EnvVarEntry[]
 ): {
   status: HealthStatus;
   reasons: string[];
+  issues: ProjectHealthIssue[];
   majorDeps: number;
   outdatedDeps: number;
   vulnCount: number;
   missingEnv: number;
 } {
   const reasons: string[] = [];
+  const issues: ProjectHealthIssue[] = [];
   const deps = project.dependencies ?? [];
   const majorDeps = deps.filter((d) => d.updateKind === 'major').length;
   const outdatedDeps = deps.filter(
@@ -489,18 +558,75 @@ export function computeProjectHealth(
   ).length;
   const vulnCount = deps.reduce((acc, d) => acc + (d.vulnerabilities?.length ?? 0), 0);
   const projectEnv = envVars.filter((e) => e.projectId === project.id);
-  const missingEnv = projectEnv.filter((e) => e.required && !e.configured).length;
+  const missingEnvList = projectEnv.filter((e) => e.required && !e.configured);
+  const missingEnv = missingEnvList.length;
 
   if (vulnCount > 0) {
-    reasons.push(`${vulnCount} vulnérabilité${vulnCount > 1 ? 's' : ''} CVE détectée${vulnCount > 1 ? 's' : ''}`);
+    const label = `${vulnCount} vulnérabilité${vulnCount > 1 ? 's' : ''} CVE détectée${vulnCount > 1 ? 's' : ''}`;
+    reasons.push(label);
+    const affectedNames = deps
+      .filter((d) => (d.vulnerabilities?.length ?? 0) > 0)
+      .slice(0, 3)
+      .map((d) => d.name)
+      .join(', ');
+    issues.push({
+      kind: 'cve',
+      severity: 'critical',
+      title: label,
+      detail: affectedNames
+        ? `Paquets concernés : ${affectedNames}. Consulte les correctifs OSV.dev.`
+        : 'Faille signalée par OSV.dev dans les dépendances.',
+      actionLabel: 'Voir les CVE',
+      target: 'dependencies',
+    });
   }
+
   if (missingEnv > 0) {
-    reasons.push(`${missingEnv} variable${missingEnv > 1 ? 's' : ''} .env manquante${missingEnv > 1 ? 's' : ''}`);
+    const label = `${missingEnv} variable${missingEnv > 1 ? 's' : ''} .env requise${missingEnv > 1 ? 's' : ''} manquante${missingEnv > 1 ? 's' : ''}`;
+    reasons.push(label);
+    const keyPreview = missingEnvList
+      .slice(0, 3)
+      .map((e) => `${e.key} (${e.scope})`)
+      .join(', ');
+    issues.push({
+      kind: 'missing_env',
+      severity: 'warning',
+      title: label,
+      detail: `Clés à renseigner dans le coffre : ${keyPreview}${missingEnv > 3 ? '…' : ''}.`,
+      actionLabel: 'Compléter .env',
+      target: 'env',
+    });
   }
+
   if (majorDeps > 0) {
-    reasons.push(`${majorDeps} MAJ majeure${majorDeps > 1 ? 's' : ''} de dépendance`);
+    const label = `${majorDeps} mise${majorDeps > 1 ? 's' : ''} à jour majeure${majorDeps > 1 ? 's' : ''} de dépendance`;
+    reasons.push(label);
+    const majorNames = deps
+      .filter((d) => d.updateKind === 'major')
+      .slice(0, 3)
+      .map((d) => `${d.name} → ${d.latestVersion ?? ''}`.trim())
+      .join(', ');
+    issues.push({
+      kind: 'major_deps',
+      severity: 'warning',
+      title: label,
+      detail: majorNames
+        ? `Mises à jour majeures disponibles : ${majorNames}${majorDeps > 3 ? '…' : ''}.`
+        : 'Des paquets ont une nouvelle version majeure.',
+      actionLabel: 'Voir dépendances',
+      target: 'dependencies',
+    });
   } else if (outdatedDeps > 0) {
-    reasons.push(`${outdatedDeps} dépendance${outdatedDeps > 1 ? 's' : ''} à mettre à jour`);
+    const label = `${outdatedDeps} dépendance${outdatedDeps > 1 ? 's' : ''} à mettre à jour`;
+    reasons.push(label);
+    issues.push({
+      kind: 'outdated_deps',
+      severity: 'info',
+      title: label,
+      detail: 'Des correctifs mineurs ou patch sont disponibles sur npm / crates.io.',
+      actionLabel: 'Voir dépendances',
+      target: 'dependencies',
+    });
   }
 
   if (
@@ -509,19 +635,41 @@ export function computeProjectHealth(
     project.latestVersion !== '—' &&
     isRemoteVersionNewer(project.installedVersion, project.latestVersion)
   ) {
-    reasons.push(`Version locale ${project.installedVersion} < ${project.latestVersion}`);
+    const label = `Version PC (${project.installedVersion}) en retard sur GitHub (${project.latestVersion})`;
+    reasons.push(label);
+    issues.push({
+      kind: 'version_behind',
+      severity: 'info',
+      title: label,
+      detail: 'Une version plus récente existe sur GitHub — pense à faire un git pull ou une mise à jour.',
+      actionLabel: 'Comparer PC/GitHub',
+      target: 'pc-sync',
+    });
   }
 
   if (project.syncError) {
     reasons.push(project.syncError);
+    const needsAuth =
+      project.syncError.toLowerCase().includes('token') ||
+      project.syncError.toLowerCase().includes('privé') ||
+      project.syncError.toLowerCase().includes('401') ||
+      project.syncError.toLowerCase().includes('403');
+    issues.push({
+      kind: 'sync_error',
+      severity: 'warning',
+      title: 'Synchronisation GitHub en échec',
+      detail: project.syncError,
+      actionLabel: needsAuth ? 'Connexion GitHub' : 'Réessayer sync',
+      target: needsAuth ? 'github-auth' : 'sync',
+    });
   }
 
   if (project.manualStatus) {
-    return { status: project.manualStatus, reasons, majorDeps, outdatedDeps, vulnCount, missingEnv };
+    return { status: project.manualStatus, reasons, issues, majorDeps, outdatedDeps, vulnCount, missingEnv };
   }
 
   if (vulnCount > 0 || missingEnv > 0 || majorDeps > 0 || project.syncError) {
-    return { status: 'attention', reasons, majorDeps, outdatedDeps, vulnCount, missingEnv };
+    return { status: 'attention', reasons, issues, majorDeps, outdatedDeps, vulnCount, missingEnv };
   }
   if (
     outdatedDeps > 0 ||
@@ -529,12 +677,12 @@ export function computeProjectHealth(
       project.latestVersion !== '—' &&
       isRemoteVersionNewer(project.installedVersion, project.latestVersion))
   ) {
-    return { status: 'update_available', reasons, majorDeps, outdatedDeps, vulnCount, missingEnv };
+    return { status: 'update_available', reasons, issues, majorDeps, outdatedDeps, vulnCount, missingEnv };
   }
   if (project.latestVersion && project.latestVersion !== '—') {
-    return { status: 'up_to_date', reasons, majorDeps, outdatedDeps, vulnCount, missingEnv };
+    return { status: 'up_to_date', reasons, issues, majorDeps, outdatedDeps, vulnCount, missingEnv };
   }
-  return { status: 'unknown', reasons, majorDeps, outdatedDeps, vulnCount, missingEnv };
+  return { status: 'unknown', reasons, issues, majorDeps, outdatedDeps, vulnCount, missingEnv };
 }
 
 export function computeModStatus(mod: ModItem): HealthStatus {

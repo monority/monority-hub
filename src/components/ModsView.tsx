@@ -9,14 +9,24 @@ import {
   RefreshCw,
   Trash2,
 } from 'lucide-react';
+import { Badge } from '@monority/ui/badge';
 import { Button } from '@monority/ui/button';
 import { Callout } from '@monority/ui/callout';
 import { Card } from '@monority/ui/card';
 import { EmptyState } from '@monority/ui/empty-state';
+import { IconButton } from '@monority/ui/icon-button';
 import { Input } from '@monority/ui/input';
+import {
+  PageHeader,
+  PageHeaderActions,
+  PageHeaderDescription,
+  PageHeaderMain,
+  PageHeaderTitle,
+} from '@monority/ui/page-header';
 import { SearchField } from '@monority/ui/search-field';
 import { SegmentedControl } from '@monority/ui/segmented-control';
 import { Select } from '@monority/ui/select';
+import { Tooltip } from '@monority/ui/tooltip';
 import { computeModStatus, safeExternalUrl } from '../lib/audit';
 import { formatRelativeDate, parseGitHubRepo, pullGitHubUpdates } from '../lib/github';
 import {
@@ -275,17 +285,15 @@ export function ModsView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="font-display text-2xl font-semibold tracking-tight text-[var(--mr-text-primary)]">
-            Mods, Extensions & Modpacks
-          </h1>
-          <p className="mt-1 text-sm text-[var(--mr-text-secondary)]">
-            Regroupe tes mods par jeu/modpack et vérifie les nouvelles versions automatiquement via Modrinth v2 et GitHub.
-          </p>
-        </div>
+      <PageHeader>
+        <PageHeaderMain>
+          <PageHeaderTitle>Mods, Extensions &amp; Modpacks</PageHeaderTitle>
+          <PageHeaderDescription>
+            Regroupe tes mods par jeu ou modpack et vérifie les nouvelles versions automatiquement via Modrinth v2 et GitHub.
+          </PageHeaderDescription>
+        </PageHeaderMain>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <PageHeaderActions>
           <Button
             variant="outline"
             size="sm"
@@ -312,17 +320,17 @@ export function ModsView({
           >
             Ajouter un mod
           </Button>
-        </div>
-      </div>
+        </PageHeaderActions>
+      </PageHeader>
 
       {notice && <Callout size="sm" tone="info" description={notice} />}
 
       {/* Modpacks strip */}
       {(modpacks.length > 0 || showAddPack) && (
-        <Card padding="md">
+        <Card padding="md" className="space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
-              Modpacks & profils ({modpacks.length})
+              Modpacks &amp; profils ({modpacks.length})
             </h2>
           </div>
 
@@ -381,7 +389,7 @@ export function ModsView({
                 return (
                   <div
                     key={pack.id}
-                    className={`flex items-center justify-between rounded-md border px-3 py-2.5 text-xs transition-colors ${
+                    className={`flex items-center justify-between gap-2 rounded-md border px-3 py-2.5 text-xs transition-colors ${
                       active
                         ? 'border-[var(--mr-accent-solid)] bg-[var(--mr-bg-sunken)]'
                         : 'border-[var(--mr-border-subtle)] hover:border-[var(--mr-border-default)]'
@@ -395,24 +403,34 @@ export function ModsView({
                       <p className="truncate font-medium text-[var(--mr-text-primary)]">
                         {pack.name}
                       </p>
-                      <p className="mt-0.5 font-mono text-[11px] tabular-nums text-[var(--mr-text-tertiary)]">
-                        {pack.game} {pack.gameVersion} · {pack.loader || 'standard'} · {count} mod
-                        {count > 1 ? 's' : ''}
-                      </p>
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
+                        <Badge size="sm" variant="outline" tone="neutral">
+                          {pack.game} {pack.gameVersion}
+                        </Badge>
+                        {pack.loader && (
+                          <Badge size="sm" tone="info">
+                            {pack.loader}
+                          </Badge>
+                        )}
+                        <Badge size="sm" tone="neutral">
+                          {count} mod{count > 1 ? 's' : ''}
+                        </Badge>
+                      </div>
                     </button>
-                    <Button
-                      variant="ghost"
-                      tone="danger"
-                      size="sm"
-                      iconOnly
-                      aria-label="Supprimer ce modpack"
-                      title="Supprimer ce modpack"
-                      onClick={() => {
-                        if (packFilter === pack.id) setPackFilter('all');
-                        onDeleteModpack(pack.id);
-                      }}
-                      iconLeading={<Trash2 className="h-3.5 w-3.5" />}
-                    />
+                    <Tooltip content="Supprimer ce modpack">
+                      <IconButton
+                        variant="ghost"
+                        tone="danger"
+                        size="sm"
+                        label="Supprimer ce modpack"
+                        onClick={() => {
+                          if (packFilter === pack.id) setPackFilter('all');
+                          onDeleteModpack(pack.id);
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </IconButton>
+                    </Tooltip>
                   </div>
                 );
               })}
@@ -423,8 +441,7 @@ export function ModsView({
 
       {/* Add mod panel (with live Modrinth search) */}
       {showAddMod && (
-        <Card padding="md">
-          {/* Quick Modrinth lookup */}
+        <Card padding="md" className="space-y-3">
           <div className="flex flex-col gap-2 border-b border-[var(--mr-border-subtle)] pb-3 sm:flex-row sm:items-center">
             <div className="flex-1">
               <SearchField
@@ -609,32 +626,36 @@ export function ModsView({
       {/* Mods table */}
       <Card padding="none" className="overflow-hidden">
         {filtered.length === 0 ? (
-          <EmptyState
-            icon={<Gamepad2 className="h-5 w-5" />}
-            title={mods.length === 0 ? 'Aucun mod suivi pour le moment' : 'Aucun mod pour ce filtre'}
-            description="Crée un modpack ou ajoute un mod Modrinth / GitHub pour activer la vérification automatique de version et de compatibilité."
-            action={
-              mods.length === 0 ? (
-                <Button
-                  variant="primary"
-                  size="sm"
-                  iconLeading={<Plus className="h-3.5 w-3.5" />}
-                  onClick={() => setShowAddMod(true)}
-                >
-                  Ajouter un mod
-                </Button>
-              ) : undefined
-            }
-          />
+          <div className="p-6">
+            <EmptyState
+              icon={<Gamepad2 className="h-5 w-5" />}
+              title={
+                mods.length === 0 ? 'Aucun mod suivi pour le moment' : 'Aucun mod pour ce filtre'
+              }
+              description="Crée un modpack ou ajoute un mod Modrinth / GitHub pour activer la vérification automatique de version et de compatibilité."
+              action={
+                mods.length === 0 ? (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    iconLeading={<Plus className="h-3.5 w-3.5" />}
+                    onClick={() => setShowAddMod(true)}
+                  >
+                    Ajouter un mod
+                  </Button>
+                ) : undefined
+              }
+            />
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)] text-[var(--mr-text-tertiary)]">
                 <tr>
-                  <th className="px-4 py-2.5 font-medium">Mod & Modpack</th>
+                  <th className="px-4 py-2.5 font-medium">Mod &amp; Modpack</th>
                   <th className="px-4 py-2.5 font-medium">Installée</th>
                   <th className="px-4 py-2.5 font-medium">Dernière</th>
-                  <th className="px-4 py-2.5 font-medium">État & Compatibilité</th>
+                  <th className="px-4 py-2.5 font-medium">État &amp; Compatibilité</th>
                   <th className="px-4 py-2.5 text-right font-medium">Actions</th>
                 </tr>
               </thead>
@@ -650,12 +671,15 @@ export function ModsView({
                   const checking = checkingId === mod.id;
 
                   return (
-                    <tr key={mod.id} className="hover:bg-[var(--mr-bg-sunken)]">
+                    <tr key={mod.id} className="hover:bg-[var(--mr-bg-sunken)]/60">
                       <td className="px-4 py-3">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-medium text-[var(--mr-text-primary)]">
                             {mod.name}
                           </span>
+                          <Badge size="sm" variant="outline" tone="neutral">
+                            {mod.platform}
+                          </Badge>
                           {safeHref && (
                             <a
                               href={safeHref}
@@ -667,8 +691,8 @@ export function ModsView({
                             </a>
                           )}
                         </div>
-                        <p className="text-[11px] text-[var(--mr-text-tertiary)]">
-                          {mod.gameOrHost} · {mod.platform}
+                        <p className="mt-0.5 text-[11px] text-[var(--mr-text-tertiary)]">
+                          {mod.gameOrHost}
                           {pack ? ` · ${pack.name} (${pack.gameVersion})` : ''}
                         </p>
                       </td>
@@ -691,29 +715,36 @@ export function ModsView({
                         />
                       </td>
                       <td className="px-4 py-3">
-                        <p
-                          className={`font-medium ${
-                            status === 'update_available'
-                              ? 'text-amber-600 dark:text-amber-400'
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge
+                            size="sm"
+                            dot
+                            tone={
+                              status === 'update_available'
+                                ? 'warning'
+                                : status === 'up_to_date'
+                                  ? 'success'
+                                  : 'neutral'
+                            }
+                          >
+                            {status === 'update_available'
+                              ? 'MAJ disponible'
                               : status === 'up_to_date'
-                                ? 'text-emerald-600 dark:text-emerald-400'
-                                : 'text-[var(--mr-text-tertiary)]'
-                          }`}
-                        >
-                          {status === 'update_available'
-                            ? 'MAJ disponible'
-                            : status === 'up_to_date'
-                              ? 'À jour'
-                              : 'Non vérifié'}
-                        </p>
-                        {incompatible && (
-                          <p className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-rose-600 dark:text-rose-400">
-                            <AlertTriangle className="h-3 w-3" />
-                            <span>Pas encore en {pack?.gameVersion}</span>
-                          </p>
-                        )}
+                                ? 'À jour'
+                                : 'Non vérifié'}
+                          </Badge>
+                          {incompatible && (
+                            <Badge
+                              size="sm"
+                              tone="danger"
+                              iconLeading={<AlertTriangle className="h-3 w-3" />}
+                            >
+                              Incompatible {pack?.gameVersion}
+                            </Badge>
+                          )}
+                        </div>
                         {mod.lastCheckedAt && (
-                          <p className="text-[11px] text-[var(--mr-text-tertiary)]">
+                          <p className="mt-1 text-[11px] text-[var(--mr-text-tertiary)]">
                             Vérifié {formatRelativeDate(mod.lastCheckedAt)}
                           </p>
                         )}
@@ -733,26 +764,28 @@ export function ModsView({
                               MAJ faite
                             </Button>
                           )}
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            iconOnly
-                            loading={checking}
-                            aria-label="Vérifier sur Modrinth / GitHub"
-                            title="Vérifier sur Modrinth / GitHub"
-                            onClick={() => void handleCheckOne(mod)}
-                            iconLeading={<RefreshCw className="h-3.5 w-3.5" />}
-                          />
-                          <Button
-                            variant="ghost"
-                            tone="danger"
-                            size="sm"
-                            iconOnly
-                            aria-label="Supprimer"
-                            title="Supprimer"
-                            onClick={() => onDeleteMod(mod.id)}
-                            iconLeading={<Trash2 className="h-3.5 w-3.5" />}
-                          />
+                          <Tooltip content="Vérifier sur Modrinth / GitHub">
+                            <IconButton
+                              variant="ghost"
+                              size="sm"
+                              loading={checking}
+                              label="Vérifier sur Modrinth / GitHub"
+                              onClick={() => void handleCheckOne(mod)}
+                            >
+                              <RefreshCw className="h-3.5 w-3.5" />
+                            </IconButton>
+                          </Tooltip>
+                          <Tooltip content="Supprimer ce mod">
+                            <IconButton
+                              variant="ghost"
+                              tone="danger"
+                              size="sm"
+                              label="Supprimer"
+                              onClick={() => onDeleteMod(mod.id)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </IconButton>
+                          </Tooltip>
                         </div>
                       </td>
                     </tr>

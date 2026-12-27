@@ -8,11 +8,21 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-react';
+import { Badge, type BadgeTone } from '@monority/ui/badge';
 import { Button } from '@monority/ui/button';
 import { Card } from '@monority/ui/card';
 import { EmptyState } from '@monority/ui/empty-state';
+import { IconButton } from '@monority/ui/icon-button';
 import { Input } from '@monority/ui/input';
+import {
+  PageHeader,
+  PageHeaderDescription,
+  PageHeaderMain,
+  PageHeaderTitle,
+} from '@monority/ui/page-header';
+import { Progress } from '@monority/ui/progress';
 import { Select } from '@monority/ui/select';
+import { Tooltip } from '@monority/ui/tooltip';
 import {
   createChecklistFromTemplate,
   RELEASE_CHECKLIST_TEMPLATES,
@@ -26,11 +36,11 @@ interface ReleaseBoardViewProps {
   onSelectProject: (id: string) => void;
 }
 
-const STAGES: Array<{ id: ReleaseStage; label: string; subtitle: string }> = [
-  { id: 'prep', label: 'Préparation', subtitle: 'Version, .env, notes' },
-  { id: 'build', label: 'Tests & Build', subtitle: 'Compilation, Docker, CVE' },
-  { id: 'publish', label: 'Publication', subtitle: 'GitHub Releases, npm' },
-  { id: 'synced', label: 'Synchronisé', subtitle: 'Hub & vitrines à jour' },
+const STAGES: Array<{ id: ReleaseStage; label: string; subtitle: string; tone: BadgeTone }> = [
+  { id: 'prep', label: 'Préparation', subtitle: 'Version, .env, notes', tone: 'neutral' },
+  { id: 'build', label: 'Tests & Build', subtitle: 'Compilation, Docker, CVE', tone: 'info' },
+  { id: 'publish', label: 'Publication', subtitle: 'GitHub Releases, npm', tone: 'warning' },
+  { id: 'synced', label: 'Synchronisé', subtitle: 'Hub & vitrines à jour', tone: 'success' },
 ];
 
 export function ReleaseBoardView({
@@ -88,10 +98,7 @@ export function ReleaseBoardView({
     if (!label) return;
     updateBoard(project, (b) => ({
       ...b,
-      checklist: [
-        ...b.checklist,
-        { id: createUniqueId('chk'), label, done: false },
-      ],
+      checklist: [...b.checklist, { id: createUniqueId('chk'), label, done: false }],
     }));
     setNewStepByProject((prev) => ({ ...prev, [project.id]: '' }));
   };
@@ -113,14 +120,14 @@ export function ReleaseBoardView({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-2xl font-bold tracking-tight text-[var(--mr-text-primary)]">
-          Kanban & Checklists de Releases
-        </h1>
-        <p className="mt-1 text-sm text-[var(--mr-text-secondary)]">
-          Suis chaque cycle de version étape par étape avec des checklists réutilisables par type de projet.
-        </p>
-      </div>
+      <PageHeader>
+        <PageHeaderMain>
+          <PageHeaderTitle>Kanban &amp; Checklists de Releases</PageHeaderTitle>
+          <PageHeaderDescription>
+            Suis chaque cycle de version étape par étape avec des checklists réutilisables par type de projet.
+          </PageHeaderDescription>
+        </PageHeaderMain>
+      </PageHeader>
 
       {/* Start or reset a release cycle */}
       <Card padding="md">
@@ -202,9 +209,9 @@ export function ReleaseBoardView({
                       {stage.subtitle}
                     </p>
                   </div>
-                  <span className="font-mono text-xs tabular-nums text-[var(--mr-text-secondary)]">
+                  <Badge size="sm" tone={columnProjects.length > 0 ? stage.tone : 'neutral'}>
                     {columnProjects.length}
-                  </span>
+                  </Badge>
                 </div>
 
                 <div className="flex-1 divide-y divide-[var(--mr-border-subtle)]">
@@ -217,6 +224,7 @@ export function ReleaseBoardView({
                       const board = project.releaseBoard!;
                       const doneCount = board.checklist.filter((c) => c.done).length;
                       const totalCount = board.checklist.length;
+                      const allDone = totalCount > 0 && doneCount === totalCount;
                       return (
                         <div key={project.id} className="space-y-3 p-3.5">
                           <div className="flex items-start justify-between gap-2">
@@ -228,7 +236,7 @@ export function ReleaseBoardView({
                               >
                                 {project.name}
                               </button>
-                              <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-[var(--mr-text-secondary)]">
+                              <div className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-[var(--mr-text-secondary)]">
                                 <input
                                   type="text"
                                   value={board.targetVersion}
@@ -238,39 +246,49 @@ export function ReleaseBoardView({
                                       targetVersion: e.target.value,
                                     }))
                                   }
-                                  className="w-20 rounded border border-transparent bg-transparent px-1 py-0.5 font-mono text-[11px] text-[var(--mr-text-primary)] hover:border-[var(--mr-border-default)] focus:border-[var(--mr-accent-solid)] focus:bg-[var(--mr-bg-sunken)]"
+                                  className="w-20 rounded border border-transparent bg-transparent px-1 py-0.5 font-mono text-[11px] text-[var(--mr-text-primary)] hover:border-[var(--mr-border-default)] focus:border-[var(--mr-accent-solid)] focus:bg-[var(--mr-bg-sunken)] focus:outline-none"
                                 />
-                                <span>·</span>
-                                <span className="tabular-nums">
+                                <Badge size="sm" tone={allDone ? 'success' : 'neutral'}>
                                   {doneCount}/{totalCount}
-                                </span>
+                                </Badge>
                               </div>
                             </div>
 
                             <div className="flex shrink-0 items-center gap-0.5">
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                iconOnly
-                                onClick={() => resetCycle(project)}
-                                title="Réinitialiser la checklist"
-                                aria-label="Réinitialiser"
-                                iconLeading={<RotateCcw className="h-3 w-3" />}
-                              />
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                tone="danger"
-                                iconOnly
-                                onClick={() =>
-                                  onUpdateProject(project.id, { releaseBoard: undefined })
-                                }
-                                title="Retirer du tableau"
-                                aria-label="Retirer"
-                                iconLeading={<Trash2 className="h-3 w-3" />}
-                              />
+                              <Tooltip content="Réinitialiser la checklist">
+                                <IconButton
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => resetCycle(project)}
+                                  label="Réinitialiser la checklist"
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" />
+                                </IconButton>
+                              </Tooltip>
+                              <Tooltip content="Retirer du tableau">
+                                <IconButton
+                                  size="sm"
+                                  variant="ghost"
+                                  tone="danger"
+                                  onClick={() =>
+                                    onUpdateProject(project.id, { releaseBoard: undefined })
+                                  }
+                                  label="Retirer du tableau"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </IconButton>
+                              </Tooltip>
                             </div>
                           </div>
+
+                          {totalCount > 0 && (
+                            <Progress
+                              value={doneCount}
+                              max={totalCount}
+                              tone={allDone ? 'success' : 'accent'}
+                              aria-label={`Progression ${project.name}`}
+                            />
+                          )}
 
                           <ul className="space-y-1.5">
                             {board.checklist.map((item) => (
@@ -305,7 +323,7 @@ export function ReleaseBoardView({
                                 <button
                                   type="button"
                                   onClick={() => removeChecklistItem(project, item.id)}
-                                  className="text-[var(--mr-text-tertiary)] opacity-0 hover:text-rose-600 group-hover:opacity-100"
+                                  className="text-[var(--mr-text-tertiary)] opacity-0 transition-opacity hover:text-rose-600 group-hover:opacity-100"
                                   aria-label="Supprimer l’étape"
                                 >
                                   <Trash2 className="h-3 w-3" />
@@ -314,7 +332,7 @@ export function ReleaseBoardView({
                             ))}
                           </ul>
 
-                          <div className="flex gap-1">
+                          <div className="flex items-center gap-1">
                             <input
                               type="text"
                               value={newStepByProject[project.id] ?? ''}
@@ -331,16 +349,18 @@ export function ReleaseBoardView({
                                 }
                               }}
                               placeholder="Ajouter une étape…"
-                              className="min-w-0 flex-1 rounded border border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)] px-2 py-1 text-[11px] text-[var(--mr-text-primary)]"
+                              className="min-w-0 flex-1 rounded border border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)] px-2 py-1 text-[11px] text-[var(--mr-text-primary)] focus:outline-none"
                             />
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              iconOnly
-                              onClick={() => addChecklistItem(project)}
-                              aria-label="Ajouter"
-                              iconLeading={<Plus className="h-3 w-3" />}
-                            />
+                            <Tooltip content="Ajouter cette étape">
+                              <IconButton
+                                size="sm"
+                                variant="outline"
+                                onClick={() => addChecklistItem(project)}
+                                label="Ajouter une étape"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                              </IconButton>
+                            </Tooltip>
                           </div>
 
                           <div className="flex items-center justify-between border-t border-[var(--mr-border-subtle)] pt-2">

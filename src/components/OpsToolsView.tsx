@@ -7,12 +7,20 @@ import {
   Send,
   Wrench,
 } from 'lucide-react';
+import { Badge } from '@monority/ui/badge';
 import { Button } from '@monority/ui/button';
 import { Callout } from '@monority/ui/callout';
 import { Card } from '@monority/ui/card';
 import { CopyButton } from '@monority/ui/copy-button';
+import { Divider } from '@monority/ui/divider';
 import { Input } from '@monority/ui/input';
 import { JsonViewer } from '@monority/ui/json-viewer';
+import {
+  PageHeader,
+  PageHeaderDescription,
+  PageHeaderMain,
+  PageHeaderTitle,
+} from '@monority/ui/page-header';
 import { SegmentedControl } from '@monority/ui/segmented-control';
 import { Select } from '@monority/ui/select';
 import { Textarea } from '@monority/ui/textarea';
@@ -160,17 +168,17 @@ export function OpsToolsView({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-2xl font-bold tracking-tight text-[var(--mr-text-primary)]">
-          Outils Ops & Réseau
-        </h1>
-        <p className="mt-1 text-sm text-[var(--mr-text-secondary)]">
-          Générateur cryptographique de secrets relié au Coffre .env et testeur HTTP côté serveur (sans blocage CORS).
-        </p>
-      </div>
+      <PageHeader>
+        <PageHeaderMain>
+          <PageHeaderTitle>Outils Ops &amp; Réseau</PageHeaderTitle>
+          <PageHeaderDescription>
+            Générateur cryptographique de secrets relié au Coffre .env et testeur HTTP côté serveur (sans blocage CORS).
+          </PageHeaderDescription>
+        </PageHeaderMain>
+      </PageHeader>
 
       {/* Tool 1: .env Secret Generator */}
-      <Card padding="lg">
+      <Card padding="lg" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--mr-text-primary)]">
@@ -219,10 +227,9 @@ export function OpsToolsView({
           </div>
         </div>
 
-        <form
-          onSubmit={handleInject}
-          className="grid grid-cols-1 gap-2.5 border-t border-[var(--mr-border-subtle)] pt-4 sm:grid-cols-6"
-        >
+        <Divider />
+
+        <form onSubmit={handleInject} className="grid grid-cols-1 gap-2.5 sm:grid-cols-6">
           <div className="sm:col-span-2">
             <Select
               size="sm"
@@ -258,10 +265,11 @@ export function OpsToolsView({
               type="submit"
               size="sm"
               variant="outline"
+              tone={injectedOk ? 'success' : 'neutral'}
               fullWidth
               iconLeading={
                 injectedOk ? (
-                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  <Check className="h-3.5 w-3.5" />
                 ) : (
                   <Plus className="h-3.5 w-3.5" />
                 )
@@ -274,7 +282,7 @@ export function OpsToolsView({
       </Card>
 
       {/* Tool 2: Server-Side HTTP Endpoint Tester */}
-      <Card padding="lg">
+      <Card padding="lg" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--mr-text-primary)]">
@@ -362,25 +370,21 @@ export function OpsToolsView({
 
         {httpResult && (
           <div className="space-y-3 border-t border-[var(--mr-border-subtle)] pt-4">
-            <div className="flex flex-wrap items-center gap-3 font-mono text-xs tabular-nums">
-              <span
-                className={`font-semibold ${
-                  httpResult.status >= 200 && httpResult.status < 400
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-rose-600 dark:text-rose-400'
-                }`}
+            <div className="flex flex-wrap items-center gap-2 font-mono text-xs tabular-nums">
+              <Badge
+                size="sm"
+                dot
+                tone={httpResult.status >= 200 && httpResult.status < 400 ? 'success' : 'danger'}
               >
                 HTTP {httpResult.status} {httpResult.statusText}
-              </span>
-              <span className="text-[var(--mr-text-tertiary)]">·</span>
-              <span className="text-[var(--mr-text-primary)]">{httpResult.latencyMs} ms</span>
+              </Badge>
+              <Badge size="sm" variant="outline" tone="neutral">
+                {httpResult.latencyMs} ms
+              </Badge>
               {httpResult.redirects.length > 0 && (
-                <>
-                  <span className="text-[var(--mr-text-tertiary)]">·</span>
-                  <span className="text-[var(--mr-text-secondary)]">
-                    {httpResult.redirects.length} redirection(s)
-                  </span>
-                </>
+                <Badge size="sm" tone="info">
+                  {httpResult.redirects.length} redirection{httpResult.redirects.length > 1 ? 's' : ''}
+                </Badge>
               )}
               <span className="truncate text-[var(--mr-text-tertiary)]">{httpResult.finalUrl}</span>
             </div>
