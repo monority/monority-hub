@@ -518,10 +518,11 @@ async fn inspect_tls_cert(domain: &str, validated_addr: SocketAddr) -> DomainTls
     let mut root_store = rustls::RootCertStore::empty();
     root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
 
-    let Ok(builder) = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions() else {
+    #[allow(deprecated)]
+    let crypto_provider = Arc::new(rustls::crypto::ring::default_provider());
+    let Ok(builder) = rustls::ClientConfig::builder_with_provider(crypto_provider)
+        .with_safe_default_protocol_versions()
+    else {
         return DomainTlsReport {
             valid: false,
             authorized: false,
@@ -803,6 +804,7 @@ pub async fn run_full_domain_scan(raw_domain: &str) -> Result<DomainScanReport, 
         .map_err(|e| format!("Erreur client réseau : {e}"))?;
 
     let dmarc_host = format!("_dmarc.{apex}");
+    let empty_headers: HashMap<String, String> = HashMap::new();
 
     let (a, aaaa, cname, mx, ns, txt, dmarc_txt, tls, http_res, rdap) = tokio::join!(
         query_doh(&helper_client, &domain, "A"),
@@ -813,7 +815,7 @@ pub async fn run_full_domain_scan(raw_domain: &str) -> Result<DomainScanReport, 
         query_doh(&helper_client, &apex, "TXT"),
         query_doh(&helper_client, &dmarc_host, "TXT"),
         inspect_tls_cert(&domain, validated_addr),
-        safe_fetch_with_redirects(&target_url, Method::GET, &HashMap::new(), None, 6500),
+        safe_fetch_with_redirects(&target_url, Method::GET, &empty_headers, None, 6500),
         query_rdap(&helper_client, &apex),
     );
 

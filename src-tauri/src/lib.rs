@@ -307,15 +307,38 @@ async fn http_test(
     run_http_test(&method, &url, headers.unwrap_or_default(), body).await
 }
 
+fn resolve_portable_data_dir(exe_path: &std::path::Path) -> Option<std::path::PathBuf> {
+    let exe_dir = exe_path.parent()?;
+    let file_name = exe_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    let is_portable = exe_dir.join("portable.flag").is_file()
+        || exe_dir.join("data").is_dir()
+        || file_name.contains("portable");
+
+    if is_portable {
+        Some(exe_dir.join("data"))
+    } else {
+        None
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let data_dir = app
-                .path()
-                .app_data_dir()
-                .unwrap_or_else(|_| std::env::temp_dir().join("monority-hub"));
+            let portable_dir = std::env::current_exe()
+                .ok()
+                .and_then(|exe| resolve_portable_data_dir(&exe));
+            let data_dir = portable_dir.unwrap_or_else(|| {
+                app.path()
+                    .app_data_dir()
+                    .unwrap_or_else(|_| std::env::temp_dir().join("monority-hub"))
+            });
             let store_path = data_dir.join("monority-hub-store.json");
             app.manage(Mutex::new(AppSession::new(store_path)));
             Ok(())
@@ -336,4 +359,39 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("Erreur au démarrage de Monority Hub (Tauri v2)");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_portable_mode_via_filename_flag_or_data_dir() {
+        let base = std::env::temp_dir().join(format!(
+            "monority-portable-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+
+        // Standard binary without flag or data/ dir -> non-portable
+        let std_exe = base.join("monority-hub.exe");
+        assert_eq!(resolve_portable_data_dir(&std_exe), None);
+
+        // Filename containing "portable" -> portable next to exe
+        let named_portable = base.join("Monority-Hub-Portable.exe");
+        assert_eq!(
+            resolve_portable_data_dir(&named_portable),
+            Some(base.join("data"))
+        );
+
+        // Marker file portable.flag -> portable even with standard exe name
+        std::fs::write(base.join("portable.flag"), "portable\n").unwrap();
+        assert_eq!(
+            resolve_portable_data_dir(&std_exe),
+            Some(base.join("data"))
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
