@@ -1,5 +1,15 @@
 import { useMemo, useState } from 'react';
-import { Bell, Pin, Plus, Terminal, Trash2 } from 'lucide-react';
+import {
+  Bell,
+  CalendarPlus,
+  CopyPlus,
+  Pencil,
+  Pin,
+  Play,
+  Plus,
+  Terminal,
+  Trash2,
+} from 'lucide-react';
 import { Badge, type BadgeTone } from '@monority/ui/badge';
 import { Button } from '@monority/ui/button';
 import { Card } from '@monority/ui/card';
@@ -37,12 +47,16 @@ interface ToolsViewProps {
   runbooks: RunbookCommand[];
   watchlist: WatchItem[];
   projects: RepoEntry[];
+  consoleRunning?: boolean;
   onAddRunbook: (item: Omit<RunbookCommand, 'id'>) => void;
   onUpdateRunbook: (id: string, patch: Partial<RunbookCommand>) => void;
   onDeleteRunbook: (id: string) => void;
   onAddWatch: (item: Omit<WatchItem, 'id'>) => void;
   onToggleWatch: (id: string) => void;
+  onUpdateWatch: (id: string, patch: Partial<WatchItem>) => void;
   onDeleteWatch: (id: string) => void;
+  onRunCommand: (project: RepoEntry | null, command: string, label?: string) => void;
+  onOpenConsole: (projectId?: string) => void;
 }
 
 const CAT_LABELS: Record<RunbookCategory, string> = {
@@ -61,31 +75,66 @@ const WATCH_KIND_LABELS: Record<WatchItem['kind'], string> = {
   task: 'Tâche',
 };
 
+const QUICK_PRESETS: Array<{ label: string; command: string; category: RunbookCategory }> = [
+  { label: 'Git status & pull', command: 'git status -sb && git pull --ff-only', category: 'dev' },
+  { label: 'Installer déps', command: 'npm install', category: 'dev' },
+  { label: 'Build projet', command: 'npm run build', category: 'build' },
+  { label: 'Lancer tests', command: 'npm test', category: 'build' },
+  { label: 'Vérifier MAJ npm', command: 'npm outdated', category: 'maintenance' },
+  { label: 'Audit npm', command: 'npm audit --omit=dev', category: 'maintenance' },
+];
+
+function addDaysIso(baseDateStr: string | undefined, daysToAdd: number): string {
+  const today = new Date();
+  today.setHours(12, 0, 0, 0);
+  let base = today;
+  if (baseDateStr) {
+    const parsed = new Date(`${baseDateStr}T12:00:00`);
+    if (!Number.isNaN(parsed.getTime()) && parsed.getTime() > today.getTime()) {
+      base = parsed;
+    }
+  }
+  const next = new Date(base.getTime() + daysToAdd * 86_400_000);
+  return next.toISOString().slice(0, 10);
+}
+
 export function ToolsView({
   activeTab,
   onChangeTab,
   runbooks,
   watchlist,
   projects,
+  consoleRunning = false,
   onAddRunbook,
   onUpdateRunbook,
   onDeleteRunbook,
   onAddWatch,
   onToggleWatch,
+  onUpdateWatch,
   onDeleteWatch,
+  onRunCommand,
+  onOpenConsole,
 }: ToolsViewProps) {
   // Runbooks state
   const [rbSearch, setRbSearch] = useState('');
   const [rbCategory, setRbCategory] = useState<'all' | RunbookCategory>('all');
+  const [targetProjectId, setTargetProjectId] = useState<string>(
+    () => projects.find((p) => Boolean(p.localPath))?.id ?? projects[0]?.id ?? ''
+  );
+
+  // Create / Edit Runbook modal
   const [rbModalOpen, setRbModalOpen] = useState(false);
+  const [editingRbId, setEditingRbId] = useState<string | null>(null);
   const [rbTitle, setRbTitle] = useState('');
   const [rbCommand, setRbCommand] = useState('');
   const [rbCatInput, setRbCatInput] = useState<RunbookCategory>('build');
   const [rbProjectId, setRbProjectId] = useState('');
   const [rbNotes, setRbNotes] = useState('');
 
-  // Watchlist state
+  // Watchlist state + 1-line quick add
   const [showDone, setShowDone] = useState(false);
+  const [quickWatchTitle, setQuickWatchTitle] = useState('');
+  const [quickWatchDays, setQuickWatchDays] = useState<number | null>(7);
   const [watchModalOpen, setWatchModalOpen] = useState(false);
   const [wTitle, setWTitle] = useState('');
   const [wKind, setWKind] = useState<WatchItem['kind']>('token');
@@ -93,7 +142,14 @@ export function ToolsView({
   const [wDueDate, setWDueDate] = useState('');
   const [wNotes, setWNotes] = useState('');
 
-  const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
+  const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
+
+  const activeTargetProject = useMemo(() => {
+    if (targetProjectId && projectMap.has(targetProjectId)) {
+      return projectMap.get(targetProjectId) ?? null;
+    }
+    return projects.find((p) => Boolean(p.localPath)) ?? projects[0] ?? null;
+  }, [targetProjectId, projectMap, projects]);
 
   const filteredRunbooks = useMemo(() => {
     const q = rbSearch.trim().toLowerCase();
@@ -101,7 +157,7 @@ export function ToolsView({
       .filter((r) => {
         if (rbCategory !== 'all' && r.category !== rbCategory) return false;
         if (q) {
-          const pName = r.projectId ? projectMap.get(r.projectId)?.toLowerCase() ?? '' : '';
+          const pName = r.projectId ? projectMap.get(r.projectId)?.name.toLowerCase() ?? '' : '';
           return (
             r.title.toLowerCase().includes(q) ||
             r.command.toLowerCase().includes(q) ||
@@ -128,21 +184,75 @@ export function ToolsView({
       });
   }, [watchlist, showDone]);
 
+  const openCreateRunbookModal = () => {
+    setEditingRbId(null);
+    setRbTitle('');
+    setRbCommand('');
+    setRbCatInput('build');
+    setRbProjectId(activeTargetProject?.id ?? '');
+    setRbNotes('');
+    setRbModalOpen(true);
+  };
+
+  const openEditRunbookModal = (rb: RunbookCommand) => {
+    setEditingRbId(rb.id);
+    setRbTitle(rb.title);
+    setRbCommand(rb.command);
+    setRbCatInput(rb.category);
+    setRbProjectId(rb.projectId ?? '');
+    setRbNotes(rb.notes ?? '');
+    setRbModalOpen(true);
+  };
+
+  const handleDuplicateRunbook = (rb: RunbookCommand) => {
+    onAddRunbook({
+      title: `${rb.title} (copie)`,
+      command: rb.command,
+      category: rb.category,
+      projectId: rb.projectId,
+      notes: rb.notes,
+      pinned: false,
+    });
+  };
+
   const handleSubmitRunbook = (e: React.FormEvent) => {
     e.preventDefault();
     if (!rbTitle.trim() || !rbCommand.trim()) return;
-    onAddRunbook({
-      title: rbTitle.trim(),
-      command: rbCommand.trim(),
-      category: rbCatInput,
-      projectId: rbProjectId || undefined,
-      notes: rbNotes.trim() || undefined,
-      pinned: false,
-    });
+    if (editingRbId) {
+      onUpdateRunbook(editingRbId, {
+        title: rbTitle.trim(),
+        command: rbCommand.trim(),
+        category: rbCatInput,
+        projectId: rbProjectId || undefined,
+        notes: rbNotes.trim() || undefined,
+      });
+    } else {
+      onAddRunbook({
+        title: rbTitle.trim(),
+        command: rbCommand.trim(),
+        category: rbCatInput,
+        projectId: rbProjectId || undefined,
+        notes: rbNotes.trim() || undefined,
+        pinned: false,
+      });
+    }
+    setEditingRbId(null);
     setRbTitle('');
     setRbCommand('');
     setRbNotes('');
     setRbModalOpen(false);
+  };
+
+  const handleQuickAddWatch = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickWatchTitle.trim()) return;
+    onAddWatch({
+      title: quickWatchTitle.trim(),
+      kind: 'task',
+      dueDate: quickWatchDays !== null ? addDaysIso(undefined, quickWatchDays) : undefined,
+      done: false,
+    });
+    setQuickWatchTitle('');
   };
 
   const handleSubmitWatch = (e: React.FormEvent) => {
@@ -168,17 +278,25 @@ export function ToolsView({
         <PageHeaderMain>
           <PageHeaderTitle>Outils</PageHeaderTitle>
           <PageHeaderDescription>
-            Commandes récurrentes copiables en un clic et rappels d’échéances.
+            Actions rapides dans la console intégrée, runbooks réutilisables et rappels d’échéances.
           </PageHeaderDescription>
         </PageHeaderMain>
 
         <PageHeaderActions>
+          <Button
+            size="sm"
+            variant="outline"
+            iconLeading={<Terminal className="h-3.5 w-3.5" />}
+            onClick={() => onOpenConsole(activeTargetProject?.id)}
+          >
+            Console
+          </Button>
           {activeTab === 'runbooks' ? (
             <Button
               size="sm"
               variant="primary"
               iconLeading={<Plus className="h-3.5 w-3.5" />}
-              onClick={() => setRbModalOpen(true)}
+              onClick={openCreateRunbookModal}
             >
               Nouvelle commande
             </Button>
@@ -189,7 +307,7 @@ export function ToolsView({
               iconLeading={<Plus className="h-3.5 w-3.5" />}
               onClick={() => setWatchModalOpen(true)}
             >
-              Nouveau rappel
+              Rappel détaillé
             </Button>
           )}
         </PageHeaderActions>
@@ -208,9 +326,55 @@ export function ToolsView({
         />
       </div>
 
-      {/* TAB 1: RUNBOOKS */}
+      {/* TAB 1: RUNBOOKS & QUICK PRESETS */}
       {activeTab === 'runbooks' && (
         <div className="space-y-4">
+          {/* 1-Click Quick Command Presets */}
+          <Card padding="md" className="space-y-3">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-xs font-semibold text-[var(--mr-text-primary)]">
+                  Commandes rapides (1 clic)
+                </h2>
+                <p className="text-xs text-[var(--mr-text-tertiary)]">
+                  Exécute directement dans la console sur le projet choisi.
+                </p>
+              </div>
+              {projects.length > 0 && (
+                <div className="w-56">
+                  <Select
+                    size="sm"
+                    aria-label="Projet cible pour les commandes rapides"
+                    value={activeTargetProject?.id ?? ''}
+                    onChange={(e) => setTargetProjectId(e.target.value)}
+                    options={projects.map((p) => ({
+                      value: p.id,
+                      label: p.localPath ? p.name : `${p.name} (sans dossier)`,
+                    }))}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {QUICK_PRESETS.map((preset) => (
+                <Button
+                  key={preset.label}
+                  size="sm"
+                  variant="outline"
+                  disabled={consoleRunning}
+                  iconLeading={<Play className="h-3 w-3" />}
+                  onClick={() =>
+                    onRunCommand(activeTargetProject, preset.command, preset.label)
+                  }
+                >
+                  {preset.label}
+                </Button>
+              ))}
+            </div>
+          </Card>
+
+          {/* Search & Category Filter */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="w-64">
               <SearchField
@@ -244,13 +408,13 @@ export function ToolsView({
                 <EmptyState
                   icon={<Terminal className="h-6 w-6 text-[var(--mr-text-tertiary)]" />}
                   title="Aucune commande"
-                  description="Ajoute une commande fréquente pour la copier ici ou depuis Ctrl+K."
+                  description="Ajoute une commande fréquente pour l’exécuter ou la copier en un clic."
                   action={
                     <Button
                       size="sm"
                       variant="primary"
                       iconLeading={<Plus className="h-3.5 w-3.5" />}
-                      onClick={() => setRbModalOpen(true)}
+                      onClick={openCreateRunbookModal}
                     >
                       Nouvelle commande
                     </Button>
@@ -259,13 +423,14 @@ export function ToolsView({
               </div>
             ) : (
               filteredRunbooks.map((rb) => {
-                const projName = rb.projectId ? projectMap.get(rb.projectId) : undefined;
-                const meta = [CAT_LABELS[rb.category], projName, rb.pinned ? 'Épinglée' : null]
+                const linkedProject = rb.projectId ? projectMap.get(rb.projectId) ?? null : null;
+                const execProject = linkedProject ?? activeTargetProject;
+                const meta = [CAT_LABELS[rb.category], linkedProject?.name, rb.pinned ? 'Épinglée' : null]
                   .filter(Boolean)
                   .join(' · ');
                 return (
                   <div key={rb.id} className="space-y-2.5 px-5 py-4">
-                    <div className="flex items-start justify-between gap-3">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0">
                         <p className="text-sm font-medium text-[var(--mr-text-primary)]">
                           {rb.title}
@@ -277,6 +442,15 @@ export function ToolsView({
                       </div>
 
                       <div className="flex shrink-0 items-center gap-1">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={consoleRunning}
+                          iconLeading={<Play className="h-3 w-3" />}
+                          onClick={() => onRunCommand(execProject, rb.command, rb.title)}
+                        >
+                          Exécuter
+                        </Button>
                         <CopyButton
                           value={rb.command}
                           label="Copier"
@@ -284,6 +458,26 @@ export function ToolsView({
                           size="sm"
                           variant="outline"
                         />
+                        <Tooltip content="Modifier">
+                          <IconButton
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => openEditRunbookModal(rb)}
+                            label={`Modifier ${rb.title}`}
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </IconButton>
+                        </Tooltip>
+                        <Tooltip content="Dupliquer">
+                          <IconButton
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => handleDuplicateRunbook(rb)}
+                            label={`Dupliquer ${rb.title}`}
+                          >
+                            <CopyPlus className="h-3.5 w-3.5" />
+                          </IconButton>
+                        </Tooltip>
                         <Tooltip content={rb.pinned ? 'Désépingler' : 'Épingler sur l’Accueil'}>
                           <IconButton
                             size="sm"
@@ -322,6 +516,53 @@ export function ToolsView({
       {/* TAB 2: WATCHLIST & RAPPELS */}
       {activeTab === 'watchlist' && (
         <div className="space-y-4">
+          {/* 1-Line Quick Add Reminder Bar */}
+          <Card padding="sm">
+            <form
+              onSubmit={handleQuickAddWatch}
+              className="flex flex-col gap-2.5 sm:flex-row sm:items-center"
+            >
+              <div className="flex-1">
+                <Input
+                  size="sm"
+                  value={quickWatchTitle}
+                  onChange={(e) => setQuickWatchTitle(e.target.value)}
+                  placeholder="Ajout rapide : ex. Renouveler token GitHub, vérifier SSL…"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { label: 'Demain', days: 1 },
+                  { label: '+7 j', days: 7 },
+                  { label: '+30 j', days: 30 },
+                  { label: 'Sans date', days: null },
+                ].map((opt) => {
+                  const active = quickWatchDays === opt.days;
+                  return (
+                    <Button
+                      key={opt.label}
+                      type="button"
+                      size="sm"
+                      variant={active ? 'secondary' : 'ghost'}
+                      onClick={() => setQuickWatchDays(opt.days)}
+                    >
+                      {opt.label}
+                    </Button>
+                  );
+                })}
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="primary"
+                  disabled={!quickWatchTitle.trim()}
+                  iconLeading={<CalendarPlus className="h-3.5 w-3.5" />}
+                >
+                  Ajouter
+                </Button>
+              </div>
+            </form>
+          </Card>
+
           <div className="flex items-center justify-end">
             <Checkbox
               size="sm"
@@ -337,7 +578,7 @@ export function ToolsView({
                 <EmptyState
                   icon={<Bell className="h-6 w-6 text-[var(--mr-text-tertiary)]" />}
                   title="Aucun rappel en cours"
-                  description="Ajoute une expiration de token, un renouvellement de domaine ou une tâche à ne pas oublier."
+                  description="Utilise la barre rapide ci-dessus ou ajoute un rappel détaillé lié à un projet."
                   action={
                     <Button
                       size="sm"
@@ -345,7 +586,7 @@ export function ToolsView({
                       iconLeading={<Plus className="h-3.5 w-3.5" />}
                       onClick={() => setWatchModalOpen(true)}
                     >
-                      Nouveau rappel
+                      Rappel détaillé
                     </Button>
                   }
                 />
@@ -354,7 +595,7 @@ export function ToolsView({
               <ul className="divide-y divide-[var(--mr-border-subtle)]">
                 {visibleWatchlist.map((item) => {
                   const days = daysUntil(item.dueDate);
-                  const projName = item.projectId ? projectMap.get(item.projectId) : undefined;
+                  const projName = item.projectId ? projectMap.get(item.projectId)?.name : undefined;
                   const meta = [WATCH_KIND_LABELS[item.kind], projName, item.notes]
                     .filter(Boolean)
                     .join(' · ');
@@ -374,11 +615,11 @@ export function ToolsView({
                   return (
                     <li
                       key={item.id}
-                      className={`flex items-center justify-between gap-4 px-5 py-3.5 transition-colors hover:bg-[var(--mr-bg-sunken)]/45 ${
+                      className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-[var(--mr-bg-sunken)]/45 ${
                         item.done ? 'opacity-55' : ''
                       }`}
                     >
-                      <div className="flex min-w-0 items-start gap-3">
+                      <div className="flex min-w-0 flex-1 items-start gap-3">
                         <Checkbox
                           size="sm"
                           checked={item.done}
@@ -403,7 +644,27 @@ export function ToolsView({
                         </div>
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-3">
+                      <div className="flex shrink-0 items-center gap-2">
+                        {!item.done && (
+                          <div className="flex items-center gap-0.5">
+                            {[1, 7, 30].map((d) => (
+                              <Tooltip key={d} content={`Reporter de +${d} jour${d > 1 ? 's' : ''}`}>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onUpdateWatch(item.id, {
+                                      dueDate: addDaysIso(item.dueDate, d),
+                                    })
+                                  }
+                                  className="rounded px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-[var(--mr-text-tertiary)] transition-colors hover:bg-[var(--mr-bg-sunken)] hover:text-[var(--mr-text-primary)]"
+                                >
+                                  +{d}j
+                                </button>
+                              </Tooltip>
+                            ))}
+                          </div>
+                        )}
+
                         {dueLabel &&
                           (isUrgent ? (
                             <Badge size="sm" variant="subtle" tone={dueTone}>
@@ -414,6 +675,7 @@ export function ToolsView({
                               {item.dueDate}
                             </span>
                           ))}
+
                         <Tooltip content="Supprimer">
                           <IconButton
                             size="sm"
@@ -435,15 +697,21 @@ export function ToolsView({
         </div>
       )}
 
-      {/* Create Runbook Modal */}
+      {/* Create / Edit Runbook Modal */}
       <Modal
         open={rbModalOpen}
         onOpenChange={(next) => {
-          if (!next) setRbModalOpen(false);
+          if (!next) {
+            setRbModalOpen(false);
+            setEditingRbId(null);
+          }
         }}
-        onClose={() => setRbModalOpen(false)}
-        title="Nouvelle commande"
-        description="Enregistre une commande récurrente pour la copier en un clic."
+        onClose={() => {
+          setRbModalOpen(false);
+          setEditingRbId(null);
+        }}
+        title={editingRbId ? 'Modifier la commande' : 'Nouvelle commande'}
+        description="Enregistre une commande récurrente pour l’exécuter dans la console ou la copier en un clic."
       >
         <form onSubmit={handleSubmitRunbook} className="space-y-4">
           <Input
@@ -471,7 +739,7 @@ export function ToolsView({
               value={rbProjectId}
               onChange={(e) => setRbProjectId(e.target.value)}
               options={[
-                { value: '', label: 'Global (tous projets)' },
+                { value: '', label: 'Global (projet actif de la console)' },
                 ...projects.map((p) => ({ value: p.id, label: p.name })),
               ]}
             />
@@ -482,7 +750,7 @@ export function ToolsView({
             required
             value={rbCommand}
             onChange={(e) => setRbCommand(e.target.value)}
-            placeholder="npm run tauri:build"
+            placeholder="npm run build && npm test"
             className="font-mono text-xs"
           />
           <Input
@@ -497,12 +765,15 @@ export function ToolsView({
               type="button"
               size="sm"
               variant="outline"
-              onClick={() => setRbModalOpen(false)}
+              onClick={() => {
+                setRbModalOpen(false);
+                setEditingRbId(null);
+              }}
             >
               Annuler
             </Button>
             <Button type="submit" size="sm" variant="primary">
-              Enregistrer
+              {editingRbId ? 'Mettre à jour' : 'Enregistrer'}
             </Button>
           </div>
         </form>
@@ -515,7 +786,7 @@ export function ToolsView({
           if (!next) setWatchModalOpen(false);
         }}
         onClose={() => setWatchModalOpen(false)}
-        title="Nouveau rappel"
+        title="Nouveau rappel détaillé"
         description="Suis une expiration de token, un renouvellement de domaine ou une tâche planifiée."
       >
         <form onSubmit={handleSubmitWatch} className="space-y-4">

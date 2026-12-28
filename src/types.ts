@@ -211,6 +211,19 @@ export interface ReleaseBoardState {
   updatedAt: string;
 }
 
+export interface LocalGitSnapshot {
+  branch?: string;
+  upstream?: string;
+  ahead: number;
+  behind: number;
+  dirtyCount: number;
+  modifiedFiles?: string[];
+  lastCommitHash?: string;
+  lastCommitSubject?: string;
+  lastCommitDate?: string;
+  checkedAt: string;
+}
+
 export interface RepoEntry {
   id: string;
   slug: string;
@@ -226,6 +239,7 @@ export interface RepoEntry {
   localScannedAt?: string;
   localDepsCount?: number;
   gitBranch?: string;
+  localGit?: LocalGitSnapshot;
   installedVersion?: string;
   latestVersion: string;
   releaseUrl?: string;
@@ -276,6 +290,27 @@ export type ActiveSection = 'overview' | 'projects' | 'services' | 'env' | 'tool
 export type ProjectDetailTab = 'overview' | 'dependencies' | 'env' | 'docs';
 
 export type ToolsTab = 'runbooks' | 'watchlist';
+
+export type ConsoleSource = 'sync' | 'git' | 'command' | 'services' | 'system';
+
+export type ConsoleLevel = 'info' | 'success' | 'warning' | 'error';
+
+export interface ConsoleEntry {
+  id: string;
+  timestamp: string;
+  source: ConsoleSource;
+  level: ConsoleLevel;
+  title: string;
+  projectId?: string;
+  projectName?: string;
+  command?: string;
+  output?: string;
+  durationMs?: number;
+  exitCode?: number;
+  fallbackCopyCommand?: string;
+}
+
+export type SyncStepKind = 'full' | 'github' | 'local' | 'deps' | 'cve' | 'env' | 'git_fetch' | 'git_pull';
 
 export type GitHubTokenSource = 'vault' | 'env' | 'none';
 

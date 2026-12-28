@@ -40,6 +40,7 @@ interface CommandPaletteProps {
   onAuditAllDeps: () => void;
   onOpenLocalScanner: () => void;
   onOpenVaultModal: () => void;
+  onToggleConsole: () => void;
 }
 
 interface PaletteEntry {
@@ -67,6 +68,7 @@ export function CommandPalette({
   onAuditAllDeps,
   onOpenLocalScanner,
   onOpenVaultModal,
+  onToggleConsole,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
@@ -82,6 +84,17 @@ export function CommandPalette({
 
   const entries = useMemo<PaletteEntry[]>(() => {
     const list: PaletteEntry[] = [
+      {
+        id: 'act-console',
+        group: 'Actions',
+        title: 'Ouvrir / fermer la console intégrée (Ctrl+`)',
+        subtitle: 'Voir les logs de synchro en direct et exécuter des commandes rapides',
+        icon: Terminal,
+        run: () => {
+          onClose();
+          onToggleConsole();
+        },
+      },
       {
         id: 'act-scan',
         group: 'Actions',

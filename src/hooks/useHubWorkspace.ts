@@ -596,6 +596,9 @@ export function useHubWorkspace() {
   const handleToggleWatch = (id: string) => {
     setWatchlist((prev) => prev.map((w) => (w.id === id ? { ...w, done: !w.done } : w)));
   };
+  const handleUpdateWatch = (id: string, patch: Partial<WatchItem>) => {
+    setWatchlist((prev) => prev.map((w) => (w.id === id ? { ...w, ...patch } : w)));
+  };
   const handleDeleteWatch = (id: string) => {
     setWatchlist((prev) => prev.filter((w) => w.id !== id));
   };
@@ -744,6 +747,7 @@ export function useHubWorkspace() {
     handleDeleteRunbook,
     handleAddWatch,
     handleToggleWatch,
+    handleUpdateWatch,
     handleDeleteWatch,
     getFullSnapshot,
     handleExportSanitizedJson,

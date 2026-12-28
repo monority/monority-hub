@@ -13,6 +13,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Terminal,
   Wrench,
   X,
 } from 'lucide-react';
@@ -28,8 +29,10 @@ import { AuthGate } from './components/AuthGate';
 import { CommandPalette } from './components/CommandPalette';
 import { GitHubAuthModal } from './components/GitHubAuthModal';
 import { LocalScanModal } from './components/LocalScanModal';
+import { TerminalDrawer } from './components/TerminalDrawer';
 import { ThemePicker } from './components/ThemePicker';
 import { VaultBackupModal } from './components/VaultBackupModal';
+import { useHubConsole } from './hooks/useHubConsole';
 import { useHubSync } from './hooks/useHubSync';
 import { useHubWorkspace } from './hooks/useHubWorkspace';
 import { isTauriRuntime } from './lib/apiClient';
@@ -79,6 +82,7 @@ function ViewFallback() {
 
 export function App() {
   const ws = useHubWorkspace();
+  const consoleState = useHubConsole();
   const sync = useHubSync({
     authenticated: ws.authenticated,
     projects: ws.projects,
@@ -88,6 +92,10 @@ export function App() {
     setConfig: ws.setConfig,
     setSelectedProjectId: ws.setSelectedProjectId,
     setFeedback: ws.setFeedback,
+    onLog: consoleState.appendLog,
+    onOpenConsole: consoleState.openDrawer,
+    onRefreshGitStatus: (project, silent) =>
+      consoleState.handleRefreshGitStatus(project, ws.handleUpdateProject, { silent }),
   });
 
   const [activeSection, setActiveSection] = useState<ActiveSection>('overview');
@@ -104,17 +112,20 @@ export function App() {
   const [vaultModalMigration, setVaultModalMigration] = useState(false);
   const [githubModalOpen, setGithubModalOpen] = useState(false);
 
-  // Global Ctrl+K / Cmd+K shortcut
+  // Global shortcuts: Ctrl+K (Command Palette) & Ctrl+` (Integrated Console)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPaletteOpen((prev) => !prev);
+      } else if ((e.metaKey || e.ctrlKey) && (e.key === '`' || e.code === 'Backquote')) {
+        e.preventDefault();
+        consoleState.toggleDrawer();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [consoleState.toggleDrawer]);
 
   // Keep openProjectId valid if a project is deleted or merged
   const activeProject =
@@ -464,6 +475,27 @@ export function App() {
                 </Kbd>
               </button>
 
+              <Tooltip content="Ouvrir / fermer la console (Ctrl+`)" side="bottom">
+                <button
+                  type="button"
+                  onClick={consoleState.toggleDrawer}
+                  aria-pressed={consoleState.open}
+                  className={`relative inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors ${
+                    consoleState.open
+                      ? 'border-[var(--mr-accent-solid)] bg-[var(--mr-bg-sunken)] text-[var(--mr-text-primary)]'
+                      : 'border-[var(--mr-border-default)] bg-transparent text-[var(--mr-text-secondary)] hover:bg-[var(--mr-bg-sunken)] hover:text-[var(--mr-text-primary)]'
+                  }`}
+                >
+                  <Terminal className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Console</span>
+                  {!consoleState.open && consoleState.unreadCount > 0 && (
+                    <span className="font-mono text-[11px] tabular-nums text-[var(--mr-accent-solid)]">
+                      {consoleState.unreadCount}
+                    </span>
+                  )}
+                </button>
+              </Tooltip>
+
               <Tooltip content="Recharger les données" side="bottom">
                 <IconButton
                   label="Recharger les données"
@@ -573,6 +605,9 @@ export function App() {
                   }}
                   onSetEnvVars={ws.setEnvVars}
                   onSyncOne={(id) => void sync.handleSyncOne(id)}
+                  onFullSyncOne={(id) => void sync.handleFullSyncProject(id, true)}
+                  onScanLocalOne={(id) => void sync.handleScanLocalOne(id)}
+                  onSyncBatch={(ids, mode) => void sync.handleSyncBatch(ids, mode)}
                   onSyncAll={() => void sync.handleSyncAll()}
                   onAuditDepsOne={(id) => void sync.handleAuditDepsOne(id)}
                   onAuditCveOne={(id) => void sync.handleAuditCveOneProject(id)}
@@ -585,6 +620,20 @@ export function App() {
                   onQuickScanWorkspace={() => void sync.handleQuickScanWorkspace()}
                   onOpenGitHubAuth={() => setGithubModalOpen(true)}
                   onOpenLocalScanner={handleOpenLocalScanner}
+                  onRefreshGitStatus={(project) =>
+                    void consoleState.handleRefreshGitStatus(project, ws.handleUpdateProject, {
+                      silent: false,
+                      openConsole: true,
+                    })
+                  }
+                  onGitAction={(project, action) =>
+                    void consoleState.handleGitAction(project, action, ws.handleUpdateProject)
+                  }
+                  onOpenLocalTool={(project, target) =>
+                    void consoleState.handleOpenLocalTool(project, target)
+                  }
+                  onOpenConsole={(projectId) => consoleState.openDrawer(projectId)}
+                  consoleRunning={consoleState.running}
                 />
               )}
 
@@ -597,6 +646,11 @@ export function App() {
                   onUpdateService={ws.handleUpdateService}
                   onDeleteService={ws.handleDeleteService}
                   onSaveDomainScan={ws.handleSaveDomainScan}
+                  onLog={consoleState.appendLog}
+                  onOpenConsole={() => {
+                    consoleState.setSourceFilter('services');
+                    consoleState.openDrawer();
+                  }}
                 />
               )}
 
@@ -620,16 +674,45 @@ export function App() {
                   runbooks={ws.runbooks}
                   watchlist={ws.watchlist}
                   projects={ws.projects}
+                  consoleRunning={consoleState.running}
                   onAddRunbook={ws.handleAddRunbook}
                   onUpdateRunbook={ws.handleUpdateRunbook}
                   onDeleteRunbook={ws.handleDeleteRunbook}
                   onAddWatch={ws.handleAddWatch}
                   onToggleWatch={ws.handleToggleWatch}
+                  onUpdateWatch={ws.handleUpdateWatch}
                   onDeleteWatch={ws.handleDeleteWatch}
+                  onRunCommand={(project, command, label) =>
+                    void consoleState.handleRunCommand(project, command, label)
+                  }
+                  onOpenConsole={(projectId) => consoleState.openDrawer(projectId)}
                 />
               )}
             </Suspense>
           </main>
+
+          {/* Integrated Collapsible Console / Terminal Drawer (Ctrl+`) */}
+          <TerminalDrawer
+            open={consoleState.open}
+            entries={consoleState.entries}
+            projects={ws.projects}
+            activeProjectId={consoleState.activeProjectId || activeProject?.id || ''}
+            sourceFilter={consoleState.sourceFilter}
+            running={consoleState.running}
+            onClose={consoleState.closeDrawer}
+            onClear={consoleState.clearLogs}
+            onChangeProjectId={consoleState.setActiveProjectId}
+            onChangeSourceFilter={consoleState.setSourceFilter}
+            onRunCommand={(project, command, label) =>
+              void consoleState.handleRunCommand(project, command, label)
+            }
+            onGitAction={(project, action) =>
+              void consoleState.handleGitAction(project, action, ws.handleUpdateProject)
+            }
+            onOpenLocalTool={(project, target) =>
+              void consoleState.handleOpenLocalTool(project, target)
+            }
+          />
         </div>
       </div>
 
@@ -649,6 +732,7 @@ export function App() {
         onAuditAllDeps={() => void sync.handleAuditAllDeps()}
         onOpenLocalScanner={() => handleOpenLocalScanner()}
         onOpenVaultModal={handleOpenVaultModal}
+        onToggleConsole={consoleState.toggleDrawer}
       />
 
       {/* Local Folder Scanner Modal */}

@@ -3,11 +3,15 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
+  Code2,
   ExternalLink,
   Eye,
   EyeOff,
   FolderGit2,
+  FolderOpen,
   FolderSearch,
+  GitBranch,
   Github,
   KeyRound,
   Link2,
@@ -17,6 +21,7 @@ import {
   Plus,
   RefreshCw,
   ShieldAlert,
+  Terminal,
   Trash2,
 } from 'lucide-react';
 import { Badge, type BadgeTone } from '@monority/ui/badge';
@@ -26,6 +31,7 @@ import { Card } from '@monority/ui/card';
 import { Checkbox } from '@monority/ui/checkbox';
 import { CopyButton } from '@monority/ui/copy-button';
 import { DataList, type DataListItem } from '@monority/ui/data-list';
+import { DropdownMenu, type DropdownMenuItemData } from '@monority/ui/dropdown-menu';
 import { EmptyState } from '@monority/ui/empty-state';
 import { IconButton } from '@monority/ui/icon-button';
 import { Input } from '@monority/ui/input';
@@ -95,6 +101,9 @@ interface ProjectsViewProps {
   onDeleteProject: (id: string) => void;
   onSetEnvVars: (next: EnvVarEntry[]) => void;
   onSyncOne: (id: string) => void;
+  onFullSyncOne: (id: string) => void;
+  onScanLocalOne: (id: string) => void;
+  onSyncBatch: (ids: string[], mode: 'sync' | 'full' | 'deps') => void;
   onSyncAll: () => void;
   onAuditDepsOne: (id: string) => void;
   onAuditCveOne: (id: string) => void;
@@ -109,6 +118,11 @@ interface ProjectsViewProps {
   onQuickScanWorkspace: () => void;
   onOpenGitHubAuth: () => void;
   onOpenLocalScanner: (projectId?: string) => void;
+  onRefreshGitStatus: (project: RepoEntry) => void;
+  onGitAction: (project: RepoEntry, action: 'status' | 'fetch' | 'pull') => void;
+  onOpenLocalTool: (project: RepoEntry, target: 'vscode' | 'terminal' | 'folder') => void;
+  onOpenConsole: (projectId?: string) => void;
+  consoleRunning?: boolean;
 }
 
 type ListFilter = 'all' | 'attention' | 'drift' | 'cve';
@@ -153,6 +167,9 @@ export function ProjectsView({
   onDeleteProject,
   onSetEnvVars,
   onSyncOne,
+  onFullSyncOne,
+  onScanLocalOne,
+  onSyncBatch,
   onSyncAll,
   onAuditDepsOne,
   onAuditCveOne,
@@ -165,10 +182,16 @@ export function ProjectsView({
   onQuickScanWorkspace,
   onOpenGitHubAuth,
   onOpenLocalScanner,
+  onRefreshGitStatus,
+  onGitAction,
+  onOpenLocalTool,
+  onOpenConsole,
+  consoleRunning = false,
 }: ProjectsViewProps) {
   // List state
   const [search, setSearch] = useState('');
   const [listFilter, setListFilter] = useState<ListFilter>('all');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [addMode, setAddMode] = useState<'github' | 'manual'>('github');
 
@@ -539,6 +562,42 @@ export function ProjectsView({
               </IconButton>
             </Tooltip>
 
+            {openProject.localPath && (
+              <>
+                <Tooltip content="Ouvrir dans VS Code">
+                  <IconButton
+                    label="Ouvrir dans VS Code"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => onOpenLocalTool(openProject, 'vscode')}
+                  >
+                    <Code2 className="h-3.5 w-3.5" />
+                  </IconButton>
+                </Tooltip>
+                <Tooltip content="Ouvrir le terminal système">
+                  <IconButton
+                    label="Ouvrir le terminal système"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => onOpenLocalTool(openProject, 'terminal')}
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                  </IconButton>
+                </Tooltip>
+              </>
+            )}
+
+            <Tooltip content="Ouvrir la console intégrée">
+              <IconButton
+                label="Ouvrir la console intégrée"
+                size="sm"
+                variant="ghost"
+                onClick={() => onOpenConsole(openProject.id)}
+              >
+                <Terminal className="h-3.5 w-3.5" />
+              </IconButton>
+            </Tooltip>
+
             {githubUrl && (
               <Tooltip content="Ouvrir sur GitHub">
                 <a
@@ -553,26 +612,107 @@ export function ProjectsView({
               </Tooltip>
             )}
 
-            <Button
-              size="sm"
-              variant="outline"
-              iconLeading={<FolderSearch className="h-3.5 w-3.5" />}
-              onClick={() => onOpenLocalScanner(openProject.id)}
-            >
-              Scanner dossier
-            </Button>
-
-            {(openProject.repo || openProject.npmPackage) && (
+            {/* Split Sync Button: 1-click Full Sync + Targeted Steps Dropdown */}
+            <div className="inline-flex items-center">
               <Button
                 size="sm"
                 variant="primary"
-                loading={isSyncing}
+                loading={isSyncing || isAuditing}
                 iconLeading={<RefreshCw className="h-3.5 w-3.5" />}
-                onClick={() => onSyncOne(openProject.id)}
+                onClick={() => onFullSyncOne(openProject.id)}
+                className="rounded-r-none"
               >
-                Synchroniser
+                Tout synchroniser
               </Button>
-            )}
+              <DropdownMenu
+                align="end"
+                trigger={
+                  <button
+                    type="button"
+                    aria-label="Options de synchronisation ciblée"
+                    className="inline-flex h-8 items-center justify-center rounded-r-md border-l border-white/20 bg-[var(--mr-accent-solid)] px-2 text-white transition-opacity hover:opacity-90"
+                  >
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  </button>
+                }
+                items={(
+                  [
+                    {
+                      value: 'github',
+                      label: 'GitHub / npm uniquement',
+                      icon: <Github className="h-3.5 w-3.5" />,
+                      disabled: !openProject.repo && !openProject.npmPackage,
+                      onSelect: () => onSyncOne(openProject.id),
+                    },
+                    {
+                      value: 'local',
+                      label: openProject.localPath ? 'Re-scanner dossier PC' : 'Scanner un dossier PC…',
+                      icon: <FolderSearch className="h-3.5 w-3.5" />,
+                      onSelect: () =>
+                        openProject.localPath
+                          ? onScanLocalOne(openProject.id)
+                          : onOpenLocalScanner(openProject.id),
+                    },
+                    {
+                      value: 'deps',
+                      label: 'Auditer dépendances & CVE',
+                      icon: <ShieldAlert className="h-3.5 w-3.5" />,
+                      onSelect: () => onAuditDepsOne(openProject.id),
+                    },
+                    {
+                      value: 'env',
+                      label: 'Importer .env.example GitHub',
+                      icon: <KeyRound className="h-3.5 w-3.5" />,
+                      disabled: !openProject.repo,
+                      onSelect: () => onPullEnvTemplateOne(openProject.id),
+                    },
+                    { value: 'sep-git', label: '', type: 'separator' },
+                    {
+                      value: 'git-status',
+                      label: 'Git status (local)',
+                      icon: <GitBranch className="h-3.5 w-3.5" />,
+                      disabled: !openProject.localPath,
+                      onSelect: () => onGitAction(openProject, 'status'),
+                    },
+                    {
+                      value: 'git-fetch',
+                      label: 'Git fetch --all',
+                      icon: <RefreshCw className="h-3.5 w-3.5" />,
+                      disabled: !openProject.localPath,
+                      onSelect: () => onGitAction(openProject, 'fetch'),
+                    },
+                    {
+                      value: 'git-pull',
+                      label: 'Git pull (--ff-only)',
+                      icon: <RefreshCw className="h-3.5 w-3.5" />,
+                      disabled: !openProject.localPath,
+                      onSelect: () => onGitAction(openProject, 'pull'),
+                    },
+                    { value: 'sep-open', label: '', type: 'separator' },
+                    {
+                      value: 'vscode',
+                      label: 'Ouvrir dans VS Code',
+                      icon: <Code2 className="h-3.5 w-3.5" />,
+                      disabled: !openProject.localPath,
+                      onSelect: () => onOpenLocalTool(openProject, 'vscode'),
+                    },
+                    {
+                      value: 'terminal',
+                      label: 'Ouvrir le terminal système',
+                      icon: <FolderOpen className="h-3.5 w-3.5" />,
+                      disabled: !openProject.localPath,
+                      onSelect: () => onOpenLocalTool(openProject, 'terminal'),
+                    },
+                    {
+                      value: 'console',
+                      label: 'Ouvrir la console intégrée',
+                      icon: <Terminal className="h-3.5 w-3.5" />,
+                      onSelect: () => onOpenConsole(openProject.id),
+                    },
+                  ] as DropdownMenuItemData[]
+                )}
+              />
+            </div>
 
             <Tooltip content="Retirer ce projet du hub">
               <IconButton
@@ -752,6 +892,118 @@ export function ProjectsView({
                     </div>
                   )}
                 </Card>
+
+                {/* Local Git Status & Quick Actions Card */}
+                {openProject.localPath && (
+                  <Card padding="md" className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <GitBranch className="h-4 w-4 text-[var(--mr-text-secondary)]" />
+                        <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
+                          État Git local
+                        </h2>
+                        {openProject.localGit && (
+                          <span className="font-mono text-xs tabular-nums text-[var(--mr-text-tertiary)]">
+                            {openProject.localGit.branch || openProject.gitBranch || 'HEAD'}
+                          </span>
+                        )}
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        loading={consoleRunning}
+                        iconLeading={<RefreshCw className="h-3 w-3" />}
+                        onClick={() => onRefreshGitStatus(openProject)}
+                      >
+                        Actualiser
+                      </Button>
+                    </div>
+
+                    {openProject.localGit ? (
+                      <div className="space-y-3">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                          <span
+                            className={
+                              openProject.localGit.dirtyCount > 0
+                                ? 'font-medium text-amber-600 dark:text-amber-400'
+                                : 'text-emerald-600 dark:text-emerald-400'
+                            }
+                          >
+                            {openProject.localGit.dirtyCount > 0
+                              ? `${openProject.localGit.dirtyCount} fichier${openProject.localGit.dirtyCount > 1 ? 's' : ''} modifié${openProject.localGit.dirtyCount > 1 ? 's' : ''}`
+                              : 'Arbre de travail propre'}
+                          </span>
+                          <span aria-hidden="true" className="text-[var(--mr-text-tertiary)]">·</span>
+                          <span className="font-mono tabular-nums text-[var(--mr-text-secondary)]">
+                            +{openProject.localGit.ahead} / -{openProject.localGit.behind}
+                          </span>
+                          <span aria-hidden="true" className="text-[var(--mr-text-tertiary)]">·</span>
+                          <span className="text-[var(--mr-text-tertiary)]">
+                            {formatRelativeDate(openProject.localGit.checkedAt)}
+                          </span>
+                        </div>
+
+                        {openProject.localGit.lastCommitHash && (
+                          <p className="truncate text-xs text-[var(--mr-text-secondary)]">
+                            <span className="font-mono text-[var(--mr-text-tertiary)]">
+                              {openProject.localGit.lastCommitHash}
+                            </span>{' '}
+                            {openProject.localGit.lastCommitSubject}
+                          </p>
+                        )}
+
+                        {openProject.localGit.modifiedFiles &&
+                          openProject.localGit.modifiedFiles.length > 0 && (
+                            <pre className="max-h-24 overflow-y-auto rounded-md border border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)]/60 px-2.5 py-2 font-mono text-[11px] text-[var(--mr-text-secondary)]">
+                              {openProject.localGit.modifiedFiles.slice(0, 8).join('\n')}
+                              {openProject.localGit.modifiedFiles.length > 8
+                                ? `\n… +${openProject.localGit.modifiedFiles.length - 8} autres`
+                                : ''}
+                            </pre>
+                          )}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-[var(--mr-text-tertiary)]">
+                        Clique sur Actualiser, Fetch ou Pull pour inspecter le dépôt local et voir la sortie dans la console.
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2 border-t border-[var(--mr-border-subtle)] pt-3">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={consoleRunning}
+                        onClick={() => onGitAction(openProject, 'fetch')}
+                      >
+                        git fetch
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={consoleRunning}
+                        onClick={() => onGitAction(openProject, 'pull')}
+                      >
+                        git pull
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        iconLeading={<Code2 className="h-3.5 w-3.5" />}
+                        onClick={() => onOpenLocalTool(openProject, 'vscode')}
+                      >
+                        VS Code
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        iconLeading={<FolderOpen className="h-3.5 w-3.5" />}
+                        onClick={() => onOpenLocalTool(openProject, 'terminal')}
+                      >
+                        Terminal
+                      </Button>
+                    </div>
+                  </Card>
+                )}
               </div>
 
               {/* Editable project metadata & notes */}
@@ -1388,6 +1640,54 @@ export function ProjectsView({
         </Button>
       </div>
 
+      {/* Multi-select Batch Action Bar */}
+      {selectedIds.size > 0 && (
+        <Card
+          padding="sm"
+          className="flex flex-wrap items-center justify-between gap-3 border-[var(--mr-accent-solid)]/35 bg-[var(--mr-bg-sunken)]/65"
+        >
+          <span className="text-xs font-medium text-[var(--mr-text-primary)]">
+            <span className="font-mono tabular-nums">{selectedIds.size}</span> projet
+            {selectedIds.size > 1 ? 's' : ''} sélectionné{selectedIds.size > 1 ? 's' : ''}
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="primary"
+              iconLeading={<RefreshCw className="h-3.5 w-3.5" />}
+              onClick={() => {
+                const ids = Array.from(selectedIds);
+                onSyncBatch(ids, 'full');
+              }}
+            >
+              Tout synchroniser
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => onSyncBatch(Array.from(selectedIds), 'sync')}
+            >
+              GitHub seul
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              iconLeading={<ShieldAlert className="h-3.5 w-3.5" />}
+              onClick={() => onSyncBatch(Array.from(selectedIds), 'deps')}
+            >
+              Auditer déps
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setSelectedIds(new Set())}
+            >
+              Effacer sélection
+            </Button>
+          </div>
+        </Card>
+      )}
+
       {/* Airy Projects Table */}
       <Card padding="none" className="overflow-hidden">
         {filteredProjects.length === 0 ? (
@@ -1419,22 +1719,61 @@ export function ProjectsView({
             <table className="w-full text-left text-xs">
               <thead className="border-b border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)]/45 text-[var(--mr-text-secondary)]">
                 <tr>
-                  <th className="px-5 py-3 font-medium">Projet</th>
+                  <th className="w-10 py-3 pl-4 pr-1">
+                    <Checkbox
+                      size="sm"
+                      aria-label="Sélectionner tous les projets visibles"
+                      checked={
+                        filteredProjects.length > 0 &&
+                        filteredProjects.every(({ project }) => selectedIds.has(project.id))
+                      }
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedIds(new Set(filteredProjects.map((x) => x.project.id)));
+                        } else {
+                          setSelectedIds(new Set());
+                        }
+                      }}
+                    />
+                  </th>
+                  <th className="px-3 py-3 font-medium">Projet</th>
                   <th className="px-4 py-3 font-medium">PC / GitHub</th>
                   <th className="px-4 py-3 font-medium">État</th>
-                  <th className="px-5 py-3 text-right font-medium">Synchronisé</th>
+                  <th className="px-5 py-3 text-right font-medium">Actions & synchro</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--mr-border-subtle)]">
                 {filteredProjects.map(({ project, health, pcDiff }) => {
                   const hasDrift = pcDiff.status === 'pc_behind' || pcDiff.status === 'pc_ahead';
+                  const isRowSyncing = syncingIds.has(project.id) || auditingIds.has(project.id);
+                  const isChecked = selectedIds.has(project.id);
                   return (
                     <tr
                       key={project.id}
                       onClick={() => onOpenProject(project.id, 'overview')}
-                      className="group cursor-pointer transition-colors hover:bg-[var(--mr-bg-sunken)]/50"
+                      className={`group cursor-pointer transition-colors hover:bg-[var(--mr-bg-sunken)]/50 ${
+                        isChecked ? 'bg-[var(--mr-bg-sunken)]/35' : ''
+                      }`}
                     >
-                      <td className="px-5 py-3.5">
+                      <td
+                        className="py-3.5 pl-4 pr-1"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <Checkbox
+                          size="sm"
+                          aria-label={`Sélectionner ${project.name}`}
+                          checked={isChecked}
+                          onChange={(e) => {
+                            setSelectedIds((prev) => {
+                              const next = new Set(prev);
+                              if (e.target.checked) next.add(project.id);
+                              else next.delete(project.id);
+                              return next;
+                            });
+                          }}
+                        />
+                      </td>
+                      <td className="px-3 py-3.5">
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-medium text-[var(--mr-text-primary)]">
                             {project.name}
@@ -1455,6 +1794,9 @@ export function ProjectsView({
                         <p className="mt-0.5 truncate font-mono text-[11px] text-[var(--mr-text-tertiary)]">
                           {project.repo || project.localPath || 'Local'}
                           {project.gitBranch ? ` · ${project.gitBranch}` : ''}
+                          {project.localGit && project.localGit.dirtyCount > 0
+                            ? ` · ${project.localGit.dirtyCount} mod.`
+                            : ''}
                         </p>
                       </td>
 
@@ -1492,11 +1834,57 @@ export function ProjectsView({
                         )}
                       </td>
 
-                      <td className="px-5 py-3.5 text-right">
-                        <span className="inline-flex items-center gap-2 font-mono tabular-nums text-[var(--mr-text-tertiary)]">
-                          {formatRelativeDate(project.lastSyncedAt)}
-                          <ArrowRight className="h-3.5 w-3.5 opacity-0 transition-opacity group-hover:opacity-100" />
-                        </span>
+                      <td
+                        className="px-5 py-3.5 text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <span className="mr-1.5 font-mono tabular-nums text-[var(--mr-text-tertiary)]">
+                            {formatRelativeDate(project.lastSyncedAt)}
+                          </span>
+                          <Tooltip content="Tout synchroniser (console live)">
+                            <IconButton
+                              size="sm"
+                              variant="ghost"
+                              loading={isRowSyncing}
+                              label={`Synchroniser ${project.name}`}
+                              onClick={() => onFullSyncOne(project.id)}
+                            >
+                              <RefreshCw className="h-3.5 w-3.5" />
+                            </IconButton>
+                          </Tooltip>
+                          <Tooltip content="Ouvrir la console sur ce projet">
+                            <IconButton
+                              size="sm"
+                              variant="ghost"
+                              label={`Console ${project.name}`}
+                              onClick={() => onOpenConsole(project.id)}
+                            >
+                              <Terminal className="h-3.5 w-3.5" />
+                            </IconButton>
+                          </Tooltip>
+                          {project.localPath && (
+                            <Tooltip content="Ouvrir dans VS Code">
+                              <IconButton
+                                size="sm"
+                                variant="ghost"
+                                label={`Ouvrir ${project.name} dans VS Code`}
+                                onClick={() => onOpenLocalTool(project, 'vscode')}
+                              >
+                                <Code2 className="h-3.5 w-3.5" />
+                              </IconButton>
+                            </Tooltip>
+                          )}
+                          <IconButton
+                            size="sm"
+                            variant="ghost"
+                            label={`Ouvrir la fiche ${project.name}`}
+                            onClick={() => onOpenProject(project.id, 'overview')}
+                            className="opacity-60 group-hover:opacity-100"
+                          >
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </IconButton>
+                        </div>
                       </td>
                     </tr>
                   );

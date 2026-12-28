@@ -23,6 +23,12 @@ import {
   verifyGitHubConnection,
 } from './githubProxy.ts';
 import {
+  getLocalGitStatus,
+  openLocalProjectTool,
+  runLocalGitAction,
+  runSafeLocalCommand,
+} from './localRunner.ts';
+import {
   detectLocalWorkspaceSuggestions,
   scanLocalDirectoryOnServer,
 } from './localScanner.ts';
@@ -341,6 +347,69 @@ export function registerApiRoutes(app: Express): void {
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'Impossible de scanner ce dossier local.',
+      });
+    }
+  });
+
+  // Local Git status inspection (branch, dirty files, ahead/behind, last commit)
+  app.post('/api/local/git-status', requireAuth, async (req, res) => {
+    const folderPath = typeof req.body?.path === 'string' ? req.body.path : '';
+    try {
+      const status = await getLocalGitStatus(folderPath);
+      res.json(status);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Impossible de lire l’état Git local.',
+      });
+    }
+  });
+
+  // Safe local Git actions (status | fetch | pull --ff-only)
+  app.post('/api/local/git-action', requireAuth, async (req, res) => {
+    const folderPath = typeof req.body?.path === 'string' ? req.body.path : '';
+    const action = req.body?.action;
+    if (action !== 'status' && action !== 'fetch' && action !== 'pull') {
+      res.status(400).json({ error: 'Action Git non supportée (status, fetch, pull).' });
+      return;
+    }
+    try {
+      const result = await runLocalGitAction(folderPath, action);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Échec de l’action Git locale.',
+      });
+    }
+  });
+
+  // Allowlisted local command execution (git, npm/pnpm/yarn/bun, cargo, node, docker — shell: false)
+  app.post('/api/local/exec', requireAuth, async (req, res) => {
+    const folderPath = typeof req.body?.path === 'string' ? req.body.path : '';
+    const command = typeof req.body?.command === 'string' ? req.body.command : '';
+    try {
+      const result = await runSafeLocalCommand(folderPath, command);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Commande refusée ou dossier introuvable.',
+      });
+    }
+  });
+
+  // Open local project in VS Code, native terminal, or OS file explorer
+  app.post('/api/local/open', requireAuth, async (req, res) => {
+    const folderPath = typeof req.body?.path === 'string' ? req.body.path : '';
+    const target = req.body?.target;
+    if (target !== 'vscode' && target !== 'terminal' && target !== 'folder') {
+      res.status(400).json({ error: 'Cible d’ouverture invalide (vscode, terminal, folder).' });
+      return;
+    }
+    try {
+      const result = await openLocalProjectTool(folderPath, target);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Impossible d’ouvrir ce dossier.',
       });
     }
   });

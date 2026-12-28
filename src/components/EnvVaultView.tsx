@@ -66,6 +66,7 @@ export function EnvVaultView({
   const [projectFilter, setProjectFilter] = useState<string>('all');
   const [scopeFilter, setScopeFilter] = useState<'all' | EnvScope>('all');
   const [onlyMissing, setOnlyMissing] = useState(false);
+  const [onlyEmptySecrets, setOnlyEmptySecrets] = useState(false);
   const [search, setSearch] = useState('');
   const [revealedIds, setRevealedIds] = useState<Set<string>>(new Set());
 
@@ -100,6 +101,7 @@ export function EnvVaultView({
       if (projectFilter !== 'all' && e.projectId !== projectFilter) return false;
       if (scopeFilter !== 'all' && e.scope !== scopeFilter) return false;
       if (onlyMissing && !(e.required && !e.configured)) return false;
+      if (onlyEmptySecrets && !(e.isSecret && (!e.configured || !e.value.trim()))) return false;
       if (q) {
         const projName = projectMap.get(e.projectId)?.name.toLowerCase() ?? '';
         return (
@@ -110,7 +112,7 @@ export function EnvVaultView({
       }
       return true;
     });
-  }, [envVars, projectFilter, scopeFilter, onlyMissing, search, projectMap]);
+  }, [envVars, projectFilter, scopeFilter, onlyMissing, onlyEmptySecrets, search, projectMap]);
 
   const diffRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -159,6 +161,13 @@ export function EnvVaultView({
     () => envVars.filter((e) => e.required && !e.configured).length,
     [envVars]
   );
+
+  const emptySecretsCount = useMemo(
+    () => envVars.filter((e) => e.isSecret && (!e.configured || !e.value.trim())).length,
+    [envVars]
+  );
+
+  const envBlockCopyText = useMemo(() => formatEnvExport(filtered, true), [filtered]);
 
   const toggleReveal = (id: string) => {
     setRevealedIds((prev) => {
@@ -262,6 +271,9 @@ export function EnvVaultView({
             {missingRequiredCount > 0
               ? ` · ${missingRequiredCount} requise${missingRequiredCount > 1 ? 's' : ''} manquante${missingRequiredCount > 1 ? 's' : ''}`
               : ''}
+            {emptySecretsCount > 0
+              ? ` · ${emptySecretsCount} secret${emptySecretsCount > 1 ? 's' : ''} vide${emptySecretsCount > 1 ? 's' : ''}`
+              : ''}
           </PageHeaderDescription>
         </PageHeaderMain>
 
@@ -318,6 +330,14 @@ export function EnvVaultView({
             onChange={(e) => setOnlyMissing(e.target.checked)}
             label={viewMode === 'list' ? 'Manquantes' : 'Écarts'}
           />
+          {viewMode === 'list' && (
+            <Checkbox
+              size="sm"
+              checked={onlyEmptySecrets}
+              onChange={(e) => setOnlyEmptySecrets(e.target.checked)}
+              label={`Secrets vides${emptySecretsCount > 0 ? ` (${emptySecretsCount})` : ''}`}
+            />
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -331,16 +351,25 @@ export function EnvVaultView({
             ]}
           />
           {filtered.length > 0 && (
-            <Tooltip content="Télécharger .env.example (sans secrets)">
-              <IconButton
-                label="Exporter .env.example"
+            <>
+              <CopyButton
+                value={envBlockCopyText}
+                label="Copier bloc .env"
+                copiedLabel="Bloc copié"
                 size="sm"
                 variant="outline"
-                onClick={() => handleDownloadEnv(false)}
-              >
-                <Download className="h-3.5 w-3.5" />
-              </IconButton>
-            </Tooltip>
+              />
+              <Tooltip content="Télécharger .env.example (sans secrets)">
+                <IconButton
+                  label="Exporter .env.example"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => handleDownloadEnv(false)}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                </IconButton>
+              </Tooltip>
+            </>
           )}
         </div>
       </div>

@@ -39,6 +39,7 @@ import type {
   RepoEntry,
 } from '../types';
 import type { FeedbackState } from './useHubWorkspace';
+import type { LogInput } from './useHubConsole';
 
 function slugify(input: string): string {
   return (
@@ -64,6 +65,9 @@ interface UseHubSyncParams {
   setConfig: Dispatch<SetStateAction<HubRepoConfig>>;
   setSelectedProjectId: Dispatch<SetStateAction<string | null>>;
   setFeedback: Dispatch<SetStateAction<FeedbackState | null>>;
+  onLog?: (input: LogInput) => void;
+  onOpenConsole?: (projectId?: string) => void;
+  onRefreshGitStatus?: (project: RepoEntry, silent?: boolean) => Promise<unknown>;
 }
 
 export function useHubSync({
@@ -75,6 +79,9 @@ export function useHubSync({
   setConfig,
   setSelectedProjectId,
   setFeedback,
+  onLog,
+  onOpenConsole,
+  onRefreshGitStatus,
 }: UseHubSyncParams) {
   const [syncingIds, setSyncingIds] = useState<Set<string>>(new Set());
   const [auditingIds, setAuditingIds] = useState<Set<string>>(new Set());
@@ -259,13 +266,34 @@ export function useHubSync({
     if (!target) return;
     setSyncingIds((prev) => new Set(prev).add(id));
     setFeedback(null);
+    const started = Date.now();
+    onLog?.({
+      source: 'sync',
+      level: 'info',
+      title: `Synchronisation GitHub / npm : ${target.name}`,
+      projectId: target.id,
+      projectName: target.name,
+      output: target.repo ? `Dépôt : ${target.repo}` : target.npmPackage ? `Paquet npm : ${target.npmPackage}` : undefined,
+    });
 
     const res = await syncSingleProject(target);
+    const durationMs = Date.now() - started;
 
     setSyncingIds((prev) => {
       const next = new Set(prev);
       next.delete(id);
       return next;
+    });
+
+    onLog?.({
+      source: 'sync',
+      level: res.ok ? 'success' : 'warning',
+      title: res.ok
+        ? `${target.name} synchronisé (${res.note || 'à jour'})`
+        : `${target.name} — ${res.note || 'dépôt privé ou inaccessible'}`,
+      projectId: target.id,
+      projectName: target.name,
+      durationMs,
     });
 
     setFeedback({
@@ -279,15 +307,33 @@ export function useHubSync({
   const handleSyncAll = async () => {
     setSyncingAll(true);
     setFeedback(null);
+    const started = Date.now();
+    const candidates = projects.filter((p) => Boolean(p.repo || p.npmPackage));
+    onLog?.({
+      source: 'sync',
+      level: 'info',
+      title: `Synchronisation globale lancée (${candidates.length} projet${candidates.length > 1 ? 's' : ''})`,
+    });
+
     let okCount = 0;
     let warnCount = 0;
 
-    for (const project of projects) {
-      if (!project.repo && !project.npmPackage) continue;
+    for (const project of candidates) {
       setSyncingIds((prev) => new Set(prev).add(project.id));
+      const t0 = Date.now();
       const res = await syncSingleProject(project);
       if (res.ok) okCount += 1;
       else warnCount += 1;
+      onLog?.({
+        source: 'sync',
+        level: res.ok ? 'success' : 'warning',
+        title: res.ok
+          ? `${project.name} : ${res.note || 'à jour'}`
+          : `${project.name} : ${res.note || 'inaccessible'}`,
+        projectId: project.id,
+        projectName: project.name,
+        durationMs: Date.now() - t0,
+      });
       setSyncingIds((prev) => {
         const next = new Set(prev);
         next.delete(project.id);
@@ -296,6 +342,12 @@ export function useHubSync({
     }
 
     setSyncingAll(false);
+    onLog?.({
+      source: 'sync',
+      level: warnCount > 0 ? 'warning' : 'success',
+      title: `Synchronisation globale terminée (${okCount} OK${warnCount > 0 ? `, ${warnCount} alerte(s)` : ''})`,
+      durationMs: Date.now() - started,
+    });
     setFeedback({
       tone: warnCount > 0 ? 'warning' : 'success',
       message:
@@ -398,8 +450,17 @@ export function useHubSync({
     if (!target) return;
     setAuditingIds((prev) => new Set(prev).add(id));
     setFeedback(null);
+    const started = Date.now();
+    onLog?.({
+      source: 'sync',
+      level: 'info',
+      title: `Audit dépendances & CVE : ${target.name}`,
+      projectId: target.id,
+      projectName: target.name,
+    });
 
     const res = await auditDepsForProject(target);
+    const durationMs = Date.now() - started;
 
     setAuditingIds((prev) => {
       const next = new Set(prev);
@@ -408,11 +469,27 @@ export function useHubSync({
     });
 
     if (res.ok) {
+      onLog?.({
+        source: 'sync',
+        level: res.vulns > 0 ? 'error' : res.outdated > 0 ? 'warning' : 'success',
+        title: `${target.name} : ${res.total} déps · ${res.outdated} MAJ · ${res.vulns} CVE`,
+        projectId: target.id,
+        projectName: target.name,
+        durationMs,
+      });
       setFeedback({
         tone: res.vulns > 0 ? 'error' : res.outdated > 0 ? 'warning' : 'success',
         message: `${target.name} : ${res.total} dépendances auditées · ${res.outdated} MAJ · ${res.vulns} CVE (OSV.dev).`,
       });
     } else {
+      onLog?.({
+        source: 'sync',
+        level: 'warning',
+        title: `${target.name} : ${res.error}`,
+        projectId: target.id,
+        projectName: target.name,
+        durationMs,
+      });
       setFeedback({ tone: 'warning', message: `${target.name} : ${res.error}` });
     }
   };
@@ -421,6 +498,7 @@ export function useHubSync({
     const target = projects.find((p) => p.id === id);
     if (!target?.dependencies || target.dependencies.length === 0) return;
     setAuditingIds((prev) => new Set(prev).add(id));
+    const started = Date.now();
     const osvRes = await auditVulnerabilitiesOsv(target.dependencies);
     setProjects((prev) =>
       prev.map((p) =>
@@ -433,6 +511,17 @@ export function useHubSync({
       const next = new Set(prev);
       next.delete(id);
       return next;
+    });
+    onLog?.({
+      source: 'sync',
+      level: osvRes.error ? 'warning' : osvRes.vulnCount > 0 ? 'error' : 'success',
+      title: osvRes.error
+        ? `${target.name} — erreur OSV.dev`
+        : `${target.name} : scan CVE OSV.dev (${osvRes.vulnCount} trouvée${osvRes.vulnCount > 1 ? 's' : ''})`,
+      projectId: target.id,
+      projectName: target.name,
+      output: osvRes.error,
+      durationMs: Date.now() - started,
     });
     setFeedback({
       tone: osvRes.error ? 'warning' : osvRes.vulnCount > 0 ? 'error' : 'success',
@@ -1230,6 +1319,325 @@ export function useHubSync({
     }
   };
 
+  const handleScanLocalOne = async (id: string): Promise<boolean> => {
+    const target = projects.find((p) => p.id === id);
+    if (!target?.localPath?.trim()) {
+      onLog?.({
+        source: 'sync',
+        level: 'warning',
+        title: `${target?.name || 'Projet'} — aucun chemin local configuré`,
+        projectId: target?.id,
+        projectName: target?.name,
+      });
+      setFeedback({
+        tone: 'warning',
+        message: 'Configure d’abord le chemin local sur la fiche projet ou utilise "Scanner PC".',
+      });
+      return false;
+    }
+
+    setSyncingIds((prev) => new Set(prev).add(id));
+    const started = Date.now();
+    onLog?.({
+      source: 'sync',
+      level: 'info',
+      title: `Scan dossier local : ${target.name}`,
+      projectId: target.id,
+      projectName: target.name,
+      output: target.localPath,
+    });
+
+    try {
+      const res = await scanLocalFolderServer(target.localPath);
+      if (res.error || !res.data) {
+        onLog?.({
+          source: 'sync',
+          level: 'warning',
+          title: `Scan local impossible pour ${target.name}`,
+          projectId: target.id,
+          projectName: target.name,
+          output: res.error || 'Dossier inaccessible sur cette machine.',
+          durationMs: Date.now() - started,
+        });
+        setFeedback({
+          tone: 'warning',
+          message: res.error || `Dossier introuvable pour ${target.name}.`,
+        });
+        return false;
+      }
+
+      const firstProj = res.data.projects?.[0];
+      const files = firstProj ? firstProj.files : res.data.files;
+      const parsed = scanRawLocalFiles(files, {
+        rootFolderName: firstProj?.folderName ?? res.data.rootFolderName,
+        scannedPath: firstProj?.resolvedPath ?? res.data.resolvedPath,
+        skippedCount: firstProj?.skippedCount ?? res.data.skippedCount,
+        gitRemoteRepo: firstProj?.gitRemoteRepo,
+        gitBranch: firstProj?.gitBranch,
+      });
+
+      await handleApplyLocalScanBatch({
+        items: [
+          {
+            targetProjectId: target.id,
+            newProjectName: target.name,
+            result: parsed,
+          },
+        ],
+        importDeps: true,
+        importEnv: true,
+        runAuditAfter: false,
+        durationMs: res.data.durationMs,
+      });
+
+      const scannedEnvCount = parsed.envFiles.reduce((acc, f) => acc + f.vars.length, 0);
+      onLog?.({
+        source: 'sync',
+        level: 'success',
+        title: `Scan local OK : ${parsed.dependencies.length} dép(s) · ${scannedEnvCount} clé(s) .env`,
+        projectId: target.id,
+        projectName: target.name,
+        output: [
+          parsed.gitBranch ? `Branche : ${parsed.gitBranch}` : null,
+          parsed.detectedVersion ? `Version locale : v${parsed.detectedVersion}` : null,
+        ]
+          .filter(Boolean)
+          .join(' · ') || undefined,
+        durationMs: Date.now() - started,
+      });
+      return true;
+    } finally {
+      setSyncingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    }
+  };
+
+  const handleFullSyncProject = async (id: string, openConsole = true) => {
+    const target = projects.find((p) => p.id === id);
+    if (!target) return;
+
+    if (openConsole) onOpenConsole?.(target.id);
+    setSyncingIds((prev) => new Set(prev).add(id));
+    setAuditingIds((prev) => new Set(prev).add(id));
+    setFeedback(null);
+
+    const totalStarted = Date.now();
+    onLog?.({
+      source: 'sync',
+      level: 'info',
+      title: `Synchronisation complète démarrée : ${target.name}`,
+      projectId: target.id,
+      projectName: target.name,
+    });
+
+    const summarySteps: string[] = [];
+    let hasWarning = false;
+
+    try {
+      // 1. GitHub / npm metadata & releases
+      if (target.repo || target.npmPackage) {
+        const t0 = Date.now();
+        const ghRes = await syncSingleProject(target);
+        if (ghRes.ok) {
+          summarySteps.push(`GitHub OK (${ghRes.note || 'à jour'})`);
+        } else {
+          hasWarning = true;
+          summarySteps.push(`GitHub : ${ghRes.note || 'inaccessible'}`);
+        }
+        onLog?.({
+          source: 'sync',
+          level: ghRes.ok ? 'success' : 'warning',
+          title: `[1/4] GitHub / npm — ${ghRes.ok ? ghRes.note || 'à jour' : ghRes.note || 'erreur'}`,
+          projectId: target.id,
+          projectName: target.name,
+          durationMs: Date.now() - t0,
+        });
+      }
+
+      // 2. Local folder scan + local Git status (when localPath is configured)
+      if (target.localPath?.trim()) {
+        const t0 = Date.now();
+        const scanRes = await scanLocalFolderServer(target.localPath);
+        if (scanRes.data) {
+          const firstProj = scanRes.data.projects?.[0];
+          const parsed = scanRawLocalFiles(firstProj ? firstProj.files : scanRes.data.files, {
+            rootFolderName: firstProj?.folderName ?? scanRes.data.rootFolderName,
+            scannedPath: firstProj?.resolvedPath ?? scanRes.data.resolvedPath,
+            skippedCount: firstProj?.skippedCount ?? scanRes.data.skippedCount,
+            gitRemoteRepo: firstProj?.gitRemoteRepo,
+            gitBranch: firstProj?.gitBranch,
+          });
+          await handleApplyLocalScanBatch({
+            items: [{ targetProjectId: target.id, newProjectName: target.name, result: parsed }],
+            importDeps: true,
+            importEnv: true,
+            runAuditAfter: false,
+            durationMs: scanRes.data.durationMs,
+          });
+          const scannedEnvCount = parsed.envFiles.reduce((acc, f) => acc + f.vars.length, 0);
+          summarySteps.push(`PC local OK`);
+          onLog?.({
+            source: 'sync',
+            level: 'success',
+            title: `[2/4] Scan PC local — ${parsed.dependencies.length} dép(s), ${scannedEnvCount} clé(s) .env`,
+            projectId: target.id,
+            projectName: target.name,
+            durationMs: Date.now() - t0,
+          });
+        } else {
+          hasWarning = true;
+          onLog?.({
+            source: 'sync',
+            level: 'warning',
+            title: `[2/4] Scan PC local ignoré`,
+            projectId: target.id,
+            projectName: target.name,
+            output: scanRes.error || 'Dossier non accessible sur cette machine.',
+            durationMs: Date.now() - t0,
+          });
+        }
+
+        if (onRefreshGitStatus) {
+          await onRefreshGitStatus(target, false);
+        }
+      }
+
+      // 3. Dependencies & OSV CVE audit
+      if (target.repo || (target.dependencies?.length ?? 0) > 0) {
+        const t0 = Date.now();
+        const depRes = await auditDepsForProject(target);
+        if (depRes.ok) {
+          summarySteps.push(`${depRes.total} déps (${depRes.outdated} MAJ, ${depRes.vulns} CVE)`);
+          onLog?.({
+            source: 'sync',
+            level: depRes.vulns > 0 ? 'error' : depRes.outdated > 0 ? 'warning' : 'success',
+            title: `[3/4] Dépendances & CVE — ${depRes.total} analysées, ${depRes.outdated} MAJ, ${depRes.vulns} CVE`,
+            projectId: target.id,
+            projectName: target.name,
+            durationMs: Date.now() - t0,
+          });
+        } else {
+          onLog?.({
+            source: 'sync',
+            level: 'info',
+            title: `[3/4] Dépendances — ${depRes.error || 'ignoré'}`,
+            projectId: target.id,
+            projectName: target.name,
+            durationMs: Date.now() - t0,
+          });
+        }
+      }
+
+      // 4. .env.example template check on GitHub
+      if (target.repo) {
+        const t0 = Date.now();
+        let foundFile = '';
+        let foundText: string | null = null;
+        for (const file of ['.env.example', '.env.sample', '.env.template']) {
+          const fileRes = await fetchGitHubFileText(target.repo, file);
+          if (fileRes.text) {
+            foundText = fileRes.text;
+            foundFile = file;
+            break;
+          }
+        }
+        if (foundText) {
+          const parsedEnv = parseEnvFileContent(foundText);
+          const keys = parsedEnv.map((e) => e.key);
+          setProjects((prev) =>
+            prev.map((p) => (p.id === target.id ? { ...p, envTemplateKeys: keys } : p))
+          );
+          setEnvVars((prev) => mergeParsedEnvVars(prev, parsedEnv, target.id, 'local', true));
+          onLog?.({
+            source: 'sync',
+            level: 'success',
+            title: `[4/4] Modèle ${foundFile} — ${keys.length} variable(s) détectée(s)`,
+            projectId: target.id,
+            projectName: target.name,
+            durationMs: Date.now() - t0,
+          });
+        } else {
+          onLog?.({
+            source: 'sync',
+            level: 'info',
+            title: `[4/4] Aucun .env.example distant trouvé`,
+            projectId: target.id,
+            projectName: target.name,
+            durationMs: Date.now() - t0,
+          });
+        }
+      }
+
+      const totalMs = Date.now() - totalStarted;
+      onLog?.({
+        source: 'sync',
+        level: hasWarning ? 'warning' : 'success',
+        title: `Synchronisation complète terminée : ${target.name}`,
+        projectId: target.id,
+        projectName: target.name,
+        output: summarySteps.join(' · ') || 'Vérification terminée.',
+        durationMs: totalMs,
+      });
+
+      setFeedback({
+        tone: hasWarning ? 'warning' : 'success',
+        message: `${target.name} : ${summarySteps.join(' · ') || 'synchronisation terminée'}.`,
+      });
+    } finally {
+      setSyncingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      setAuditingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    }
+  };
+
+  const handleSyncBatch = async (ids: string[], mode: 'sync' | 'full' | 'deps') => {
+    const targets = projects.filter((p) => ids.includes(p.id));
+    if (targets.length === 0) return;
+
+    onOpenConsole?.(targets[0].id);
+    const started = Date.now();
+    const label =
+      mode === 'full'
+        ? 'Synchronisation complète'
+        : mode === 'deps'
+          ? 'Audit dépendances & CVE'
+          : 'Synchronisation GitHub';
+
+    onLog?.({
+      source: 'sync',
+      level: 'info',
+      title: `Lot : ${label} (${targets.length} projet${targets.length > 1 ? 's' : ''})`,
+      output: targets.map((t) => t.name).join(', '),
+    });
+
+    for (const target of targets) {
+      if (mode === 'full') {
+        await handleFullSyncProject(target.id, false);
+      } else if (mode === 'deps') {
+        await handleAuditDepsOne(target.id);
+      } else {
+        await handleSyncOne(target.id);
+      }
+    }
+
+    onLog?.({
+      source: 'sync',
+      level: 'success',
+      title: `Lot terminé : ${targets.length} projet${targets.length > 1 ? 's' : ''} traité${targets.length > 1 ? 's' : ''}`,
+      durationMs: Date.now() - started,
+    });
+  };
+
   return {
     syncingIds,
     auditingIds,
@@ -1247,6 +1655,9 @@ export function useHubSync({
     handleDeleteGitHubToken,
     handleSyncOne,
     handleSyncAll,
+    handleScanLocalOne,
+    handleFullSyncProject,
+    handleSyncBatch,
     handleAuditDepsOne,
     handleAuditCveOneProject,
     handleAuditAllDeps,

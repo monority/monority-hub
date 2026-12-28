@@ -270,6 +270,107 @@ export async function pickLocalFolderNative() {
   return tauriCall<string | null>('pick_folder_native');
 }
 
+export interface LocalGitStatusResponse {
+  isGitRepo: boolean;
+  resolvedPath: string;
+  branch?: string;
+  upstream?: string;
+  ahead: number;
+  behind: number;
+  dirtyCount: number;
+  modifiedFiles: string[];
+  lastCommit?: {
+    hash: string;
+    subject: string;
+    date: string;
+  };
+  checkedAt: string;
+  error?: string;
+}
+
+export interface LocalCommandResponse {
+  ok: boolean;
+  command: string;
+  resolvedPath: string;
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+  durationMs: number;
+  truncated?: boolean;
+  fallbackCommand?: string;
+}
+
+export interface LocalGitActionResponse extends LocalCommandResponse {
+  action: 'status' | 'fetch' | 'pull';
+  gitStatus?: LocalGitStatusResponse;
+}
+
+export interface LocalOpenResponse {
+  ok: boolean;
+  target: 'vscode' | 'terminal' | 'folder';
+  resolvedPath: string;
+  message: string;
+  fallbackCommand?: string;
+}
+
+export async function fetchLocalGitStatusServer(folderPath: string) {
+  if (isTauriRuntime()) {
+    return {
+      status: 400,
+      error: 'Utilise le mode serveur local Node/Express pour les commandes Git intégrées.',
+    };
+  }
+  return apiFetch<LocalGitStatusResponse>('/api/local/git-status', {
+    method: 'POST',
+    body: JSON.stringify({ path: folderPath }),
+  });
+}
+
+export async function runLocalGitActionServer(
+  folderPath: string,
+  action: 'status' | 'fetch' | 'pull'
+) {
+  if (isTauriRuntime()) {
+    return {
+      status: 400,
+      error: 'Utilise le mode serveur local Node/Express pour exécuter Git depuis le Hub.',
+    };
+  }
+  return apiFetch<LocalGitActionResponse>('/api/local/git-action', {
+    method: 'POST',
+    body: JSON.stringify({ path: folderPath, action }),
+  });
+}
+
+export async function runLocalCommandServer(folderPath: string, command: string) {
+  if (isTauriRuntime()) {
+    return {
+      status: 400,
+      error: 'Utilise le mode serveur local Node/Express pour l’exécution de commandes.',
+    };
+  }
+  return apiFetch<LocalCommandResponse>('/api/local/exec', {
+    method: 'POST',
+    body: JSON.stringify({ path: folderPath, command }),
+  });
+}
+
+export async function openLocalToolServer(
+  folderPath: string,
+  target: 'vscode' | 'terminal' | 'folder'
+) {
+  if (isTauriRuntime()) {
+    return {
+      status: 400,
+      error: 'Ouverture directe disponible en mode serveur local.',
+    };
+  }
+  return apiFetch<LocalOpenResponse>('/api/local/open', {
+    method: 'POST',
+    body: JSON.stringify({ path: folderPath, target }),
+  });
+}
+
 export interface GitHubProxyResponse<T = unknown> {
   status: number;
   data: T | null;

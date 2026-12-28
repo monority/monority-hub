@@ -33,6 +33,7 @@ import { StatusDot } from '@monority/ui/status-dot';
 import { Tooltip } from '@monority/ui/tooltip';
 import { probeUptimeServer, scanDomainServer } from '../lib/apiClient';
 import { daysUntil, detectPortConflicts, safeExternalUrl } from '../lib/audit';
+import type { LogInput } from '../hooks/useHubConsole';
 import type {
   DomainScanReport,
   RepoEntry,
@@ -49,6 +50,8 @@ interface ServicesViewProps {
   onUpdateService: (id: string, patch: Partial<ServiceEntry>) => void;
   onDeleteService: (id: string) => void;
   onSaveDomainScan: (report: DomainScanReport) => void;
+  onLog?: (input: LogInput) => void;
+  onOpenConsole?: () => void;
 }
 
 type FilterGroup = 'all' | 'domains' | 'apps' | 'infra';
@@ -91,6 +94,8 @@ export function ServicesView({
   onUpdateService,
   onDeleteService,
   onSaveDomainScan,
+  onLog,
+  onOpenConsole,
 }: ServicesViewProps) {
   const [filterGroup, setFilterGroup] = useState<FilterGroup>('all');
   const [probingIds, setProbingIds] = useState<Set<string>>(new Set());
@@ -193,10 +198,13 @@ export function ServicesView({
     setFormModalOpen(true);
   };
 
-  const probeOne = async (service: ServiceEntry) => {
-    if (!service.url || isLocalhostUrl(service.url)) return;
+  const probeOne = async (service: ServiceEntry): Promise<{ ok: boolean; statusCode: number; latencyMs: number }> => {
+    if (!service.url || isLocalhostUrl(service.url)) {
+      return { ok: false, statusCode: 0, latencyMs: 0 };
+    }
     setProbingIds((prev) => new Set(prev).add(service.id));
     const res = await probeUptimeServer(service.url);
+    let result = { ok: false, statusCode: 0, latencyMs: 0 };
     if (res.data) {
       const sample: UptimeSample = {
         checkedAt: res.data.checkedAt,
@@ -205,6 +213,7 @@ export function ServicesView({
         latencyMs: res.data.latencyMs,
         error: res.data.error,
       };
+      result = { ok: sample.ok, statusCode: sample.statusCode, latencyMs: sample.latencyMs };
       onUpdateService(service.id, {
         lastProbeStatus: sample.ok ? 'reachable' : 'unreachable',
         lastProbeCode: sample.statusCode,
@@ -212,20 +221,56 @@ export function ServicesView({
         lastProbedAt: sample.checkedAt,
         uptimeHistory: [...(service.uptimeHistory ?? []), sample].slice(-40),
       });
+      onLog?.({
+        source: 'services',
+        level: sample.ok ? 'success' : 'error',
+        title: `${service.name} — ${sample.ok ? `HTTP ${sample.statusCode}` : sample.error || `Hors ligne (${sample.statusCode})`}`,
+        output: service.url,
+        durationMs: sample.latencyMs,
+      });
+    } else if (res.error) {
+      onLog?.({
+        source: 'services',
+        level: 'error',
+        title: `${service.name} — erreur de sonde`,
+        output: res.error,
+      });
     }
     setProbingIds((prev) => {
       const next = new Set(prev);
       next.delete(service.id);
       return next;
     });
+    return result;
   };
 
   const handleProbeAll = async () => {
-    setProbingAll(true);
     const probeable = services.filter((s) => Boolean(extractHost(s.url)));
+    if (probeable.length === 0) return;
+
+    onOpenConsole?.();
+    setProbingAll(true);
+    const started = Date.now();
+    onLog?.({
+      source: 'services',
+      level: 'info',
+      title: `Vérification globale des services (${probeable.length} URL${probeable.length > 1 ? 's' : ''})`,
+    });
+
+    let okCount = 0;
+    let downCount = 0;
     for (const svc of probeable) {
-      await probeOne(svc);
+      const r = await probeOne(svc);
+      if (r.ok) okCount += 1;
+      else downCount += 1;
     }
+
+    onLog?.({
+      source: 'services',
+      level: downCount > 0 ? 'warning' : 'success',
+      title: `Sondes terminées : ${okCount} en ligne${downCount > 0 ? `, ${downCount} hors ligne` : ''}`,
+      durationMs: Date.now() - started,
+    });
     setProbingAll(false);
   };
 
