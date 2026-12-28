@@ -271,27 +271,11 @@ export interface GeneratedRepoFile {
   editableField?: 'docMarkdown' | 'licenseText';
 }
 
-export type PrimaryWorkspace =
-  | 'overview'
-  | 'projects'
-  | 'env'
-  | 'services'
-  | 'mods'
-  | 'tools';
+export type ActiveSection = 'overview' | 'projects' | 'services' | 'env' | 'tools';
 
-export type ActiveSection =
-  | 'overview'
-  | 'projects'
-  | 'pc-sync'
-  | 'releases'
-  | 'dependencies'
-  | 'env'
-  | 'services'
-  | 'mods'
-  | 'runbooks'
-  | 'tools'
-  | 'watchlist'
-  | 'github-hub';
+export type ProjectDetailTab = 'overview' | 'dependencies' | 'env' | 'docs';
+
+export type ToolsTab = 'runbooks' | 'watchlist';
 
 export type GitHubTokenSource = 'vault' | 'env' | 'none';
 

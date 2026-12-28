@@ -1,9 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import {
-  Bell,
+  ChevronRight,
   FolderGit2,
-  Gamepad2,
-  GitCompareArrows,
   Github,
   Globe,
   KeyRound,
@@ -11,14 +9,10 @@ import {
   Lock,
   LogOut,
   Menu,
-  PackageCheck,
   Pin,
   RefreshCw,
-  Rocket,
   RotateCcw,
   Search,
-  ShieldAlert,
-  Terminal,
   Wrench,
   X,
 } from 'lucide-react';
@@ -40,7 +34,7 @@ import { useHubSync } from './hooks/useHubSync';
 import { useHubWorkspace } from './hooks/useHubWorkspace';
 import { isTauriRuntime } from './lib/apiClient';
 import { HUB_BUILD_LABEL } from './lib/buildInfo';
-import type { ActiveSection } from './types';
+import type { ActiveSection, ProjectDetailTab, ToolsTab } from './types';
 
 // Lazy-loaded workspaces for lean initial bundle
 const OverviewView = lazy(() =>
@@ -49,35 +43,14 @@ const OverviewView = lazy(() =>
 const ProjectsView = lazy(() =>
   import('./components/ProjectsView').then((m) => ({ default: m.ProjectsView }))
 );
-const PcGitHubDiffView = lazy(() =>
-  import('./components/PcGitHubDiffView').then((m) => ({ default: m.PcGitHubDiffView }))
-);
-const ReleaseBoardView = lazy(() =>
-  import('./components/ReleaseBoardView').then((m) => ({ default: m.ReleaseBoardView }))
-);
-const DependenciesView = lazy(() =>
-  import('./components/DependenciesView').then((m) => ({ default: m.DependenciesView }))
+const ServicesView = lazy(() =>
+  import('./components/ServicesView').then((m) => ({ default: m.ServicesView }))
 );
 const EnvVaultView = lazy(() =>
   import('./components/EnvVaultView').then((m) => ({ default: m.EnvVaultView }))
 );
-const ServicesView = lazy(() =>
-  import('./components/ServicesView').then((m) => ({ default: m.ServicesView }))
-);
-const ModsView = lazy(() =>
-  import('./components/ModsView').then((m) => ({ default: m.ModsView }))
-);
-const RunbooksView = lazy(() =>
-  import('./components/RunbooksView').then((m) => ({ default: m.RunbooksView }))
-);
-const OpsToolsView = lazy(() =>
-  import('./components/OpsToolsView').then((m) => ({ default: m.OpsToolsView }))
-);
-const WatchlistView = lazy(() =>
-  import('./components/WatchlistView').then((m) => ({ default: m.WatchlistView }))
-);
-const HubRepoView = lazy(() =>
-  import('./components/HubRepoView').then((m) => ({ default: m.HubRepoView }))
+const ToolsView = lazy(() =>
+  import('./components/ToolsView').then((m) => ({ default: m.ToolsView }))
 );
 
 interface NavEntry {
@@ -88,25 +61,12 @@ interface NavEntry {
   tone?: BadgeTone;
 }
 
-interface NavGroup {
-  id: string;
-  label: string;
-  items: NavEntry[];
-}
-
-const SECTION_META: Record<ActiveSection, { title: string; group: string }> = {
-  overview: { title: 'Tableau de bord', group: 'Pilotage' },
-  projects: { title: 'Mes projets', group: 'Pilotage' },
-  'pc-sync': { title: 'PC vs GitHub', group: 'Pilotage' },
-  releases: { title: 'Releases', group: 'Pilotage' },
-  dependencies: { title: 'Dépendances & CVE', group: 'Sécurité & Infra' },
-  env: { title: 'Coffre .env', group: 'Sécurité & Infra' },
-  services: { title: 'Services & Domaines', group: 'Sécurité & Infra' },
-  mods: { title: 'Mods & Modpacks', group: 'Boîte à outils' },
-  runbooks: { title: 'Runbooks', group: 'Boîte à outils' },
-  tools: { title: 'Outils Ops', group: 'Boîte à outils' },
-  watchlist: { title: 'Veille & Rappels', group: 'Boîte à outils' },
-  'github-hub': { title: 'Export Hub GitHub', group: 'Boîte à outils' },
+const SECTION_LABELS: Record<ActiveSection, string> = {
+  overview: 'Accueil',
+  projects: 'Projets',
+  services: 'Services & Domaines',
+  env: 'Coffre .env',
+  tools: 'Outils',
 };
 
 function ViewFallback() {
@@ -131,6 +91,10 @@ export function App() {
   });
 
   const [activeSection, setActiveSection] = useState<ActiveSection>('overview');
+  const [openProjectId, setOpenProjectId] = useState<string | null>(null);
+  const [projectDetailTab, setProjectDetailTab] = useState<ProjectDetailTab>('overview');
+  const [toolsTab, setToolsTab] = useState<ToolsTab>('runbooks');
+
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
@@ -152,14 +116,29 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  // Keep openProjectId valid if a project is deleted or merged
+  const activeProject =
+    openProjectId ? ws.projects.find((p) => p.id === openProjectId) ?? null : null;
+
   const handleNavigate = (section: ActiveSection) => {
     setActiveSection(section);
+    if (section === 'projects') {
+      setOpenProjectId(null);
+    }
     setMobileNavOpen(false);
   };
 
-  const handleSelectProjectAndOpen = (projectId: string) => {
+  const handleOpenProject = (projectId: string, tab: ProjectDetailTab = 'overview') => {
     ws.setSelectedProjectId(projectId);
+    setOpenProjectId(projectId);
+    setProjectDetailTab(tab);
     setActiveSection('projects');
+    setMobileNavOpen(false);
+  };
+
+  const handleOpenTools = (tab: ToolsTab) => {
+    setToolsTab(tab);
+    setActiveSection('tools');
     setMobileNavOpen(false);
   };
 
@@ -180,109 +159,66 @@ export function App() {
     setVaultModalOpen(true);
   };
 
-  // Direct 1-click navigation organized into 3 clean thematic groups (zero hidden sub-tabs)
-  const navGroups: NavGroup[] = [
+  const projectAlertCount = ws.navCounts.vulnCount > 0
+    ? ws.navCounts.vulnCount
+    : ws.navCounts.pcDriftCount > 0
+      ? ws.navCounts.pcDriftCount
+      : ws.projects.length;
+
+  const projectAlertTone: BadgeTone =
+    ws.navCounts.vulnCount > 0
+      ? 'danger'
+      : ws.navCounts.pcDriftCount > 0 || ws.navCounts.projectsAlertCount > 0
+        ? 'warning'
+        : 'neutral';
+
+  const unreachableServicesCount = ws.services.filter(
+    (s) => s.lastProbeStatus === 'unreachable'
+  ).length;
+
+  const navItems: NavEntry[] = [
     {
-      id: 'pilotage',
-      label: 'Pilotage',
-      items: [
-        {
-          section: 'overview',
-          label: 'Tableau de bord',
-          icon: LayoutDashboard,
-        },
-        {
-          section: 'projects',
-          label: 'Mes projets',
-          icon: FolderGit2,
-          count: ws.projects.length,
-          tone: ws.navCounts.projectsAlertCount > 0 ? 'warning' : 'neutral',
-        },
-        {
-          section: 'pc-sync',
-          label: 'PC vs GitHub',
-          icon: GitCompareArrows,
-          count: ws.navCounts.pcDriftCount,
-          tone: ws.navCounts.pcDriftCount > 0 ? 'warning' : 'neutral',
-        },
-        {
-          section: 'releases',
-          label: 'Releases',
-          icon: Rocket,
-          count: ws.navCounts.activeReleasesCount,
-          tone: 'neutral',
-        },
-      ],
+      section: 'overview',
+      label: 'Accueil',
+      icon: LayoutDashboard,
     },
     {
-      id: 'infra',
-      label: 'Sécurité & Infra',
-      items: [
-        {
-          section: 'dependencies',
-          label: 'Dépendances & CVE',
-          icon: ShieldAlert,
-          count: ws.navCounts.vulnCount,
-          tone: ws.navCounts.vulnCount > 0 ? 'danger' : 'neutral',
-        },
-        {
-          section: 'env',
-          label: 'Coffre .env',
-          icon: KeyRound,
-          count: ws.navCounts.missingEnvCount,
-          tone: ws.navCounts.missingEnvCount > 0 ? 'danger' : 'neutral',
-        },
-        {
-          section: 'services',
-          label: 'Services & Domaines',
-          icon: Globe,
-          count: ws.services.length,
-          tone: ws.navCounts.portConflictCount > 0 ? 'danger' : 'neutral',
-        },
-      ],
+      section: 'projects',
+      label: 'Projets',
+      icon: FolderGit2,
+      count: projectAlertCount,
+      tone: projectAlertTone,
     },
     {
-      id: 'toolbox',
-      label: 'Boîte à outils',
-      items: [
-        {
-          section: 'mods',
-          label: 'Mods & Modpacks',
-          icon: Gamepad2,
-          count: ws.mods.length,
-          tone: ws.navCounts.modsUpdateCount > 0 ? 'warning' : 'neutral',
-        },
-        {
-          section: 'runbooks',
-          label: 'Runbooks',
-          icon: Terminal,
-          count: ws.runbooks.length,
-          tone: 'neutral',
-        },
-        {
-          section: 'tools',
-          label: 'Outils Ops',
-          icon: Wrench,
-        },
-        {
-          section: 'watchlist',
-          label: 'Veille & Rappels',
-          icon: Bell,
-          count: ws.navCounts.openWatchCount,
-          tone: 'neutral',
-        },
-        {
-          section: 'github-hub',
-          label: 'Export Hub GitHub',
-          icon: PackageCheck,
-        },
-      ],
+      section: 'services',
+      label: 'Services & Domaines',
+      icon: Globe,
+      count:
+        ws.navCounts.portConflictCount + unreachableServicesCount > 0
+          ? ws.navCounts.portConflictCount + unreachableServicesCount
+          : ws.services.length,
+      tone:
+        ws.navCounts.portConflictCount > 0 || unreachableServicesCount > 0 ? 'danger' : 'neutral',
+    },
+    {
+      section: 'env',
+      label: 'Coffre .env',
+      icon: KeyRound,
+      count: ws.navCounts.missingEnvCount,
+      tone: ws.navCounts.missingEnvCount > 0 ? 'danger' : 'neutral',
+    },
+    {
+      section: 'tools',
+      label: 'Outils',
+      icon: Wrench,
+      count: ws.navCounts.openWatchCount,
+      tone: 'neutral',
     },
   ];
 
   const renderSidebarNav = () => (
     <div className="flex h-full flex-col bg-[var(--mr-bg-surface)]">
-      {/* Brand Header */}
+      {/* Brand Lockup */}
       <div className="flex h-14 items-center justify-between border-b border-[var(--mr-border-subtle)] px-4">
         <button
           type="button"
@@ -307,81 +243,68 @@ export function App() {
         </IconButton>
       </div>
 
-      {/* Direct 1-Click Navigation Rail */}
-      <nav className="flex-1 space-y-5 overflow-y-auto px-2.5 py-3.5">
-        {navGroups.map((group) => (
-          <div key={group.id} className="space-y-0.5">
-            <p className="px-2.5 pb-1 text-[10px] font-semibold tracking-wider text-[var(--mr-text-tertiary)] uppercase">
-              {group.label}
-            </p>
-            {group.items.map((item) => {
-              const Icon = item.icon;
-              const active = activeSection === item.section;
-              const isAlert = item.tone === 'danger' || item.tone === 'warning';
-              return (
-                <button
-                  key={item.section}
-                  type="button"
-                  onClick={() => handleNavigate(item.section)}
-                  aria-current={active ? 'page' : undefined}
-                  className={`group relative flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors ${
-                    active
-                      ? 'bg-[var(--mr-bg-sunken)] font-semibold text-[var(--mr-text-primary)]'
-                      : 'font-medium text-[var(--mr-text-secondary)] hover:bg-[var(--mr-bg-sunken)]/60 hover:text-[var(--mr-text-primary)]'
-                  }`}
-                >
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute top-1.5 bottom-1.5 left-0 w-[3px] rounded-r-full bg-[var(--mr-accent-solid)]"
-                    />
-                  )}
-                  <span className="flex min-w-0 items-center gap-2.5">
-                    <Icon
-                      className={`h-3.5 w-3.5 shrink-0 ${
-                        active
-                          ? 'text-[var(--mr-accent-solid)]'
-                          : 'text-[var(--mr-text-tertiary)] group-hover:text-[var(--mr-text-secondary)]'
-                      }`}
-                    />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  {typeof item.count === 'number' &&
-                    item.count > 0 &&
-                    (isAlert ? (
-                      <Badge
-                        size="sm"
-                        variant="subtle"
-                        tone={item.tone}
-                        className="font-mono tabular-nums"
-                      >
-                        {item.count}
-                      </Badge>
-                    ) : (
-                      <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--mr-text-tertiary)]">
-                        {item.count}
-                      </span>
-                    ))}
-                </button>
-              );
-            })}
-          </div>
-        ))}
+      {/* 5 Direct Workspaces */}
+      <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-4">
+        <div className="space-y-1">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeSection === item.section;
+            const isAlert = item.tone === 'danger' || item.tone === 'warning';
+            return (
+              <button
+                key={item.section}
+                type="button"
+                onClick={() => handleNavigate(item.section)}
+                aria-current={active ? 'page' : undefined}
+                className={`flex w-full items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+                  active
+                    ? 'bg-[var(--mr-bg-sunken)] font-semibold text-[var(--mr-text-primary)]'
+                    : 'font-medium text-[var(--mr-text-secondary)] hover:bg-[var(--mr-bg-sunken)]/60 hover:text-[var(--mr-text-primary)]'
+                }`}
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <Icon
+                    className={`h-4 w-4 shrink-0 ${
+                      active ? 'text-[var(--mr-accent-solid)]' : 'text-[var(--mr-text-tertiary)]'
+                    }`}
+                  />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {typeof item.count === 'number' &&
+                  item.count > 0 &&
+                  (isAlert ? (
+                    <Badge
+                      size="sm"
+                      variant="subtle"
+                      tone={item.tone}
+                      className="font-mono tabular-nums"
+                    >
+                      {item.count}
+                    </Badge>
+                  ) : (
+                    <span className="shrink-0 font-mono text-xs tabular-nums text-[var(--mr-text-tertiary)]">
+                      {item.count}
+                    </span>
+                  ))}
+              </button>
+            );
+          })}
+        </div>
 
-        {/* Pinned favorites */}
+        {/* Pinned projects */}
         {ws.pinnedProjects.length > 0 && (
-          <div className="space-y-0.5 pt-1">
-            <p className="px-2.5 pb-1 text-[10px] font-semibold tracking-wider text-[var(--mr-text-tertiary)] uppercase">
+          <div className="space-y-1 pt-2">
+            <p className="px-3 pb-1 text-xs font-medium text-[var(--mr-text-tertiary)]">
               Épinglés
             </p>
             {ws.pinnedProjects.map((p) => {
-              const isSelected = activeSection === 'projects' && ws.selectedProjectId === p.id;
+              const isSelected = activeSection === 'projects' && openProjectId === p.id;
               return (
                 <button
                   key={p.id}
                   type="button"
-                  onClick={() => handleSelectProjectAndOpen(p.id)}
-                  className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
+                  onClick={() => handleOpenProject(p.id, 'overview')}
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-1.5 text-left text-xs transition-colors ${
                     isSelected
                       ? 'bg-[var(--mr-bg-sunken)] font-medium text-[var(--mr-text-primary)]'
                       : 'text-[var(--mr-text-secondary)] hover:bg-[var(--mr-bg-sunken)]/60 hover:text-[var(--mr-text-primary)]'
@@ -401,7 +324,7 @@ export function App() {
         )}
       </nav>
 
-      {/* Sidebar Footer: GitHub Connection + Visible Build Stamp */}
+      {/* Sidebar Footer: GitHub Connection + Build Stamp */}
       <div className="border-t border-[var(--mr-border-subtle)]">
         <div className="flex items-center justify-between gap-1.5 px-2.5 py-2">
           <button
@@ -442,10 +365,8 @@ export function App() {
           </Tooltip>
         </div>
 
-        <div className="flex items-center justify-between border-t border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)]/50 px-3.5 py-1.5">
-          <span className="text-[10px] font-medium tracking-wide text-[var(--mr-text-tertiary)] uppercase">
-            Build
-          </span>
+        <div className="flex items-center justify-between border-t border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)]/45 px-3.5 py-1.5">
+          <span className="text-[11px] text-[var(--mr-text-tertiary)]">Build</span>
           <span className="font-mono text-[11px] font-medium tabular-nums text-[var(--mr-text-secondary)]">
             {HUB_BUILD_LABEL}
           </span>
@@ -474,15 +395,13 @@ export function App() {
     );
   }
 
-  const currentMeta = SECTION_META[activeSection];
-
   return (
     <div className="min-h-screen bg-[var(--mr-bg-canvas)] text-[var(--mr-text-primary)]">
       {/* Mobile drawer overlay */}
       {mobileNavOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div className="fixed inset-0 bg-black/55" onClick={() => setMobileNavOpen(false)} />
-          <aside className="relative z-10 w-64 border-r border-[var(--mr-border-default)] bg-[var(--mr-bg-surface)]">
+          <aside className="relative z-10 w-60 border-r border-[var(--mr-border-default)] bg-[var(--mr-bg-surface)]">
             {renderSidebarNav()}
           </aside>
         </div>
@@ -490,15 +409,15 @@ export function App() {
 
       <div className="flex min-h-screen">
         {/* Desktop fixed sidebar */}
-        <aside className="hidden w-64 shrink-0 border-r border-[var(--mr-border-subtle)] bg-[var(--mr-bg-surface)] lg:sticky lg:top-0 lg:block lg:h-screen">
+        <aside className="hidden w-60 shrink-0 border-r border-[var(--mr-border-subtle)] bg-[var(--mr-bg-surface)] lg:sticky lg:top-0 lg:block lg:h-screen">
           {renderSidebarNav()}
         </aside>
 
         {/* Main workspace */}
         <div className="flex min-w-0 flex-1 flex-col">
-          {/* Streamlined command-first sticky top bar */}
-          <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-[var(--mr-border-subtle)] bg-[var(--mr-bg-surface)] px-4 sm:px-7">
-            <div className="flex min-w-0 items-center gap-2.5">
+          {/* Single clean sticky top bar with contextual breadcrumb */}
+          <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-[var(--mr-border-subtle)] bg-[var(--mr-bg-surface)] px-4 sm:px-8">
+            <div className="flex min-w-0 items-center gap-2">
               <IconButton
                 label="Ouvrir le menu"
                 variant="ghost"
@@ -508,25 +427,37 @@ export function App() {
               >
                 <Menu className="h-4 w-4" />
               </IconButton>
-              <div className="flex min-w-0 items-baseline gap-2">
+
+              {activeSection === 'projects' && activeProject ? (
+                <nav aria-label="Fil d'Ariane" className="flex min-w-0 items-center gap-1.5 text-sm">
+                  <button
+                    type="button"
+                    onClick={() => setOpenProjectId(null)}
+                    className="whitespace-nowrap text-[var(--mr-text-secondary)] transition-colors hover:text-[var(--mr-text-primary)]"
+                  >
+                    Projets
+                  </button>
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--mr-text-tertiary)]" />
+                  <span className="truncate font-semibold text-[var(--mr-text-primary)]">
+                    {activeProject.name}
+                  </span>
+                </nav>
+              ) : (
                 <span className="truncate text-sm font-semibold text-[var(--mr-text-primary)]">
-                  {currentMeta.title}
+                  {SECTION_LABELS[activeSection]}
                 </span>
-                <span className="hidden text-xs text-[var(--mr-text-tertiary)] md:inline">
-                  {currentMeta.group}
-                </span>
-              </div>
+              )}
             </div>
 
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setPaletteOpen(true)}
-                className="flex h-8 items-center justify-between gap-3 rounded-md border border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)]/70 px-2.5 text-xs text-[var(--mr-text-secondary)] transition-colors hover:border-[var(--mr-border-strong)] hover:text-[var(--mr-text-primary)] sm:w-64"
+                className="flex h-8 items-center justify-between gap-3 rounded-md border border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)]/60 px-2.5 text-xs text-[var(--mr-text-secondary)] transition-colors hover:border-[var(--mr-border-strong)] hover:text-[var(--mr-text-primary)] sm:w-56"
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <Search className="h-3.5 w-3.5 shrink-0 text-[var(--mr-text-tertiary)]" />
-                  <span className="hidden truncate sm:inline">Rechercher projet, .env, outil…</span>
+                  <span className="hidden truncate sm:inline">Rechercher…</span>
                 </span>
                 <Kbd size="sm" className="hidden shrink-0 sm:inline-flex">
                   Ctrl+K
@@ -545,9 +476,9 @@ export function App() {
                 </IconButton>
               </Tooltip>
 
-              <Tooltip content="Sauvegarde & export chiffré" side="bottom">
+              <Tooltip content="Sauvegarde chiffrée" side="bottom">
                 <IconButton
-                  label="Sauvegarde et export chiffré"
+                  label="Sauvegarde chiffrée"
                   variant="ghost"
                   size="sm"
                   onClick={handleOpenVaultModal}
@@ -573,7 +504,7 @@ export function App() {
 
           {/* Inline feedback bar */}
           {ws.feedback && (
-            <div className="mx-auto w-full max-w-[1320px] px-4 pt-4 sm:px-7">
+            <div className="mx-auto w-full max-w-[1200px] px-4 pt-5 sm:px-8">
               <Callout
                 size="sm"
                 tone={
@@ -593,12 +524,11 @@ export function App() {
           )}
 
           {/* Active view content */}
-          <main className="mx-auto w-full max-w-[1320px] flex-1 px-4 py-6 sm:px-7">
+          <main className="mx-auto w-full max-w-[1200px] flex-1 px-4 py-8 sm:px-8">
             <Suspense fallback={<ViewFallback />}>
               {activeSection === 'overview' && (
                 <OverviewView
                   projects={ws.projects}
-                  mods={ws.mods}
                   envVars={ws.envVars}
                   services={ws.services}
                   runbooks={ws.runbooks}
@@ -610,7 +540,8 @@ export function App() {
                   onQuickScanWorkspace={() => void sync.handleQuickScanWorkspace()}
                   onOpenLocalScanner={() => handleOpenLocalScanner()}
                   onNavigate={handleNavigate}
-                  onSelectProject={handleSelectProjectAndOpen}
+                  onOpenProject={handleOpenProject}
+                  onOpenTools={handleOpenTools}
                 />
               )}
 
@@ -619,66 +550,53 @@ export function App() {
                   projects={ws.projects}
                   envVars={ws.envVars}
                   owner={ws.config.owner}
-                  selectedProjectId={ws.selectedProjectId}
+                  openProjectId={activeProject?.id ?? null}
+                  activeTab={projectDetailTab}
                   syncingIds={sync.syncingIds}
                   auditingIds={sync.auditingIds}
+                  syncingAll={sync.syncingAll}
+                  auditingAll={sync.auditingAllDeps}
                   scanningAccount={sync.scanningAccount}
+                  scanningWorkspace={sync.scanningWorkspace}
                   addingRepo={sync.addingRepo}
+                  hasWorkspacePath={Boolean(ws.config.localWorkspacePath)}
                   githubStatus={sync.githubStatus}
-                  onSelectProject={ws.setSelectedProjectId}
+                  onOpenProject={handleOpenProject}
+                  onCloseProject={() => setOpenProjectId(null)}
+                  onChangeTab={setProjectDetailTab}
                   onAddGitHubRepo={sync.handleAddGitHubRepo}
                   onAddManualProject={sync.handleAddManualProject}
                   onUpdateProject={ws.handleUpdateProject}
-                  onDeleteProject={ws.handleDeleteProject}
-                  onSyncOne={(id) => void sync.handleSyncOne(id)}
-                  onAuditDepsOne={(id) => void sync.handleAuditDepsOne(id)}
-                  onPullEnvTemplateOne={(id) => void sync.handlePullEnvTemplateOne(id)}
-                  onScanAccount={() => void sync.handleScanAccount()}
-                  onOpenGitHubAuth={() => setGithubModalOpen(true)}
-                  onOpenLocalScanner={handleOpenLocalScanner}
-                  onNavigate={handleNavigate}
-                />
-              )}
-
-              {activeSection === 'pc-sync' && (
-                <PcGitHubDiffView
-                  projects={ws.projects}
-                  envVars={ws.envVars}
-                  workspacePath={ws.config.localWorkspacePath}
-                  scanningWorkspace={sync.scanningWorkspace}
-                  syncingIds={sync.syncingIds}
-                  syncingAll={sync.syncingAll}
-                  githubStatus={sync.githubStatus}
+                  onDeleteProject={(id) => {
+                    ws.handleDeleteProject(id);
+                    if (openProjectId === id) setOpenProjectId(null);
+                  }}
+                  onSetEnvVars={ws.setEnvVars}
                   onSyncOne={(id) => void sync.handleSyncOne(id)}
                   onSyncAll={() => void sync.handleSyncAll()}
-                  onQuickScanWorkspace={() => void sync.handleQuickScanWorkspace()}
-                  onOpenLocalScanner={handleOpenLocalScanner}
-                  onOpenGitHubAuth={() => setGithubModalOpen(true)}
-                  onSelectProject={handleSelectProjectAndOpen}
+                  onAuditDepsOne={(id) => void sync.handleAuditDepsOne(id)}
+                  onAuditCveOne={(id) => void sync.handleAuditCveOneProject(id)}
+                  onAuditAllDeps={() => void sync.handleAuditAllDeps()}
+                  onPullEnvTemplateOne={(id) => void sync.handlePullEnvTemplateOne(id)}
                   onLinkProjectToGitHub={sync.handleLinkProjectToGitHub}
                   onMergeProjects={ws.handleMergeProjects}
                   onMergeDuplicatePairs={ws.handleMergeDuplicatePairs}
-                />
-              )}
-
-              {activeSection === 'releases' && (
-                <ReleaseBoardView
-                  projects={ws.projects}
-                  onUpdateProject={ws.handleUpdateProject}
-                  onSelectProject={handleSelectProjectAndOpen}
-                />
-              )}
-
-              {activeSection === 'dependencies' && (
-                <DependenciesView
-                  projects={ws.projects}
-                  auditingIds={sync.auditingIds}
-                  auditingAll={sync.auditingAllDeps}
-                  onAuditOneProject={(id) => void sync.handleAuditDepsOne(id)}
-                  onAuditAllProjects={() => void sync.handleAuditAllDeps()}
-                  onAuditCveOneProject={(id) => void sync.handleAuditCveOneProject(id)}
-                  onSaveProjectDeps={sync.handleSaveProjectDeps}
+                  onScanAccount={() => void sync.handleScanAccount()}
+                  onQuickScanWorkspace={() => void sync.handleQuickScanWorkspace()}
+                  onOpenGitHubAuth={() => setGithubModalOpen(true)}
                   onOpenLocalScanner={handleOpenLocalScanner}
+                />
+              )}
+
+              {activeSection === 'services' && (
+                <ServicesView
+                  services={ws.services}
+                  projects={ws.projects}
+                  domainScans={ws.domainScans}
+                  onAddService={ws.handleAddService}
+                  onUpdateService={ws.handleUpdateService}
+                  onDeleteService={ws.handleDeleteService}
+                  onSaveDomainScan={ws.handleSaveDomainScan}
                 />
               )}
 
@@ -695,66 +613,19 @@ export function App() {
                 />
               )}
 
-              {activeSection === 'services' && (
-                <ServicesView
-                  services={ws.services}
-                  projects={ws.projects}
-                  domainScans={ws.domainScans}
-                  onAddService={ws.handleAddService}
-                  onUpdateService={ws.handleUpdateService}
-                  onDeleteService={ws.handleDeleteService}
-                  onSaveDomainScan={ws.handleSaveDomainScan}
-                />
-              )}
-
-              {activeSection === 'mods' && (
-                <ModsView
-                  mods={ws.mods}
-                  modpacks={ws.modpacks}
-                  onAddMod={ws.handleAddMod}
-                  onUpdateMod={ws.handleUpdateMod}
-                  onDeleteMod={ws.handleDeleteMod}
-                  onAddModpack={ws.handleAddModpack}
-                  onDeleteModpack={ws.handleDeleteModpack}
-                />
-              )}
-
-              {activeSection === 'runbooks' && (
-                <RunbooksView
-                  runbooks={ws.runbooks}
-                  projects={ws.projects}
-                  onAdd={ws.handleAddRunbook}
-                  onUpdate={ws.handleUpdateRunbook}
-                  onDelete={ws.handleDeleteRunbook}
-                />
-              )}
-
               {activeSection === 'tools' && (
-                <OpsToolsView
+                <ToolsView
+                  activeTab={toolsTab}
+                  onChangeTab={setToolsTab}
+                  runbooks={ws.runbooks}
+                  watchlist={ws.watchlist}
                   projects={ws.projects}
-                  services={ws.services}
-                  onInjectEnvSecret={ws.handleInjectEnvSecret}
-                />
-              )}
-
-              {activeSection === 'watchlist' && (
-                <WatchlistView
-                  items={ws.watchlist}
-                  projects={ws.projects}
-                  onAdd={ws.handleAddWatch}
-                  onToggle={ws.handleToggleWatch}
-                  onDelete={ws.handleDeleteWatch}
-                />
-              )}
-
-              {activeSection === 'github-hub' && (
-                <HubRepoView
-                  config={ws.config}
-                  entries={ws.projects}
-                  exportingZip={sync.exportingZip}
-                  onChangeConfig={ws.setConfig}
-                  onEditEntryField={ws.handleEditEntryField}
-                  onDownloadZip={() => void sync.handleDownloadZip()}
+                  onAddRunbook={ws.handleAddRunbook}
+                  onUpdateRunbook={ws.handleUpdateRunbook}
+                  onDeleteRunbook={ws.handleDeleteRunbook}
+                  onAddWatch={ws.handleAddWatch}
+                  onToggleWatch={ws.handleToggleWatch}
+                  onDeleteWatch={ws.handleDeleteWatch}
                 />
               )}
             </Suspense>
@@ -768,11 +639,11 @@ export function App() {
         projects={ws.projects}
         envVars={ws.envVars}
         services={ws.services}
-        mods={ws.mods}
         runbooks={ws.runbooks}
         onClose={() => setPaletteOpen(false)}
         onNavigate={handleNavigate}
-        onSelectProject={handleSelectProjectAndOpen}
+        onOpenProject={handleOpenProject}
+        onOpenTools={handleOpenTools}
         onCopyText={(label, text) => void ws.handleCopyText(label, text)}
         onSyncAll={() => void sync.handleSyncAll()}
         onAuditAllDeps={() => void sync.handleAuditAllDeps()}

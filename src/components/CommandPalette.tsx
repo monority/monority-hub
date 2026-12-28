@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bell,
   Copy,
   FolderGit2,
   FolderSearch,
-  Gamepad2,
+  Globe,
   KeyRound,
-  Laptop,
   LayoutDashboard,
   Lock,
   RefreshCw,
   Search,
-  Server,
+  ShieldAlert,
   Terminal,
   X,
 } from 'lucide-react';
@@ -18,10 +18,11 @@ import { Kbd } from '@monority/ui/kbd';
 import type {
   ActiveSection,
   EnvVarEntry,
-  ModItem,
+  ProjectDetailTab,
   RepoEntry,
   RunbookCommand,
   ServiceEntry,
+  ToolsTab,
 } from '../types';
 
 interface CommandPaletteProps {
@@ -29,11 +30,11 @@ interface CommandPaletteProps {
   projects: RepoEntry[];
   envVars: EnvVarEntry[];
   services: ServiceEntry[];
-  mods: ModItem[];
   runbooks: RunbookCommand[];
   onClose: () => void;
   onNavigate: (section: ActiveSection) => void;
-  onSelectProject: (projectId: string) => void;
+  onOpenProject: (projectId: string, tab?: ProjectDetailTab) => void;
+  onOpenTools: (tab: ToolsTab) => void;
   onCopyText: (label: string, text: string) => void;
   onSyncAll: () => void;
   onAuditAllDeps: () => void;
@@ -56,11 +57,11 @@ export function CommandPalette({
   projects,
   envVars,
   services,
-  mods,
   runbooks,
   onClose,
   onNavigate,
-  onSelectProject,
+  onOpenProject,
+  onOpenTools,
   onCopyText,
   onSyncAll,
   onAuditAllDeps,
@@ -84,8 +85,8 @@ export function CommandPalette({
       {
         id: 'act-scan',
         group: 'Actions',
-        title: 'Scanner un dossier projet sur mon PC',
-        subtitle: 'Importer package.json, Cargo.toml et .env et comparer avec GitHub',
+        title: 'Scanner un dossier sur mon PC',
+        subtitle: 'Importer versions, dépendances et variables .env',
         icon: FolderSearch,
         run: () => {
           onClose();
@@ -93,21 +94,10 @@ export function CommandPalette({
         },
       },
       {
-        id: 'act-pc-sync',
-        group: 'Actions',
-        title: 'Ouvrir le comparatif PC vs GitHub',
-        subtitle: 'Voir quels projets sont en retard, en avance ou non scannés',
-        icon: Laptop,
-        run: () => {
-          onNavigate('pc-sync');
-          onClose();
-        },
-      },
-      {
         id: 'act-sync',
         group: 'Actions',
-        title: 'Synchroniser tous les dépôts GitHub & npm',
-        subtitle: 'Mettre à jour releases, versions et docs',
+        title: 'Synchroniser tous les dépôts GitHub',
+        subtitle: 'Mettre à jour versions, releases et documentation',
         icon: RefreshCw,
         run: () => {
           onClose();
@@ -117,9 +107,9 @@ export function CommandPalette({
       {
         id: 'act-audit',
         group: 'Actions',
-        title: 'Lancer l’audit npm + sécurité CVE (OSV.dev)',
-        subtitle: 'Vérifier les versions obsolètes et failles connues',
-        icon: RefreshCw,
+        title: 'Auditer toutes les dépendances & CVE',
+        subtitle: 'Vérifier les mises à jour npm/Cargo et vulnérabilités OSV.dev',
+        icon: ShieldAlert,
         run: () => {
           onClose();
           onAuditAllDeps();
@@ -128,43 +118,83 @@ export function CommandPalette({
       {
         id: 'act-vault',
         group: 'Actions',
-        title: 'Sauvegarde chiffrée AES-256-GCM / Restaurer',
-        subtitle: 'Exporter ou importer ton coffre protégé par mot de passe',
+        title: 'Sauvegarde chiffrée AES-256-GCM',
+        subtitle: 'Exporter ou restaurer ton coffre',
         icon: Lock,
         run: () => {
           onClose();
           onOpenVaultModal();
         },
       },
-      ...(
-        [
-          ['overview', 'Check-up du matin'],
-          ['projects', 'Projets · Mes projets'],
-          ['pc-sync', 'Projets · Comparatif PC vs GitHub'],
-          ['dependencies', 'Projets · Dépendances & CVE'],
-          ['releases', 'Projets · Releases (Kanban)'],
-          ['env', 'Coffre .env & Matrice Diff'],
-          ['services', 'Services, Domaines, Ports & Uptime'],
-          ['mods', 'Mods & Modpacks (Modrinth)'],
-          ['runbooks', 'Outils · Runbooks & Commandes'],
-          ['tools', 'Outils · Outils Ops (Secrets & HTTP)'],
-          ['watchlist', 'Outils · Veille & Rappels'],
-          ['github-hub', 'Outils · Export Hub GitHub'],
-        ] as Array<[ActiveSection, string]>
-      ).map(([sec, label]) => ({
-        id: `nav-${sec}`,
+      {
+        id: 'nav-overview',
         group: 'Navigation',
-        title: label,
-        subtitle: 'Aller directement à cet espace',
+        title: 'Accueil',
+        subtitle: 'Alertes du jour et raccourcis',
         icon: LayoutDashboard,
         run: () => {
-          onNavigate(sec);
+          onNavigate('overview');
           onClose();
         },
-      })),
+      },
+      {
+        id: 'nav-projects',
+        group: 'Navigation',
+        title: 'Projets',
+        subtitle: 'Liste des dépôts, PC vs GitHub, dépendances et .env',
+        icon: FolderGit2,
+        run: () => {
+          onNavigate('projects');
+          onClose();
+        },
+      },
+      {
+        id: 'nav-services',
+        group: 'Navigation',
+        title: 'Services & Domaines',
+        subtitle: 'Uptime, certificats SSL, ports locaux et DNS',
+        icon: Globe,
+        run: () => {
+          onNavigate('services');
+          onClose();
+        },
+      },
+      {
+        id: 'nav-env',
+        group: 'Navigation',
+        title: 'Coffre .env',
+        subtitle: 'Variables chiffrées et matrice multi-environnements',
+        icon: KeyRound,
+        run: () => {
+          onNavigate('env');
+          onClose();
+        },
+      },
+      {
+        id: 'nav-runbooks',
+        group: 'Navigation',
+        title: 'Outils · Runbooks',
+        subtitle: 'Commandes rapides copiables en un clic',
+        icon: Terminal,
+        run: () => {
+          onOpenTools('runbooks');
+          onClose();
+        },
+      },
+      {
+        id: 'nav-watchlist',
+        group: 'Navigation',
+        title: 'Outils · Veille & Rappels',
+        subtitle: 'Expirations et échéances à suivre',
+        icon: Bell,
+        run: () => {
+          onOpenTools('watchlist');
+          onClose();
+        },
+      },
       ...runbooks.map((rb) => ({
         id: `rb-${rb.id}`,
-        group: 'Commandes (copier)',
+        group: 'Commandes',
         title: rb.title,
         subtitle: rb.command,
         icon: Terminal,
@@ -181,37 +211,24 @@ export function CommandPalette({
         subtitle: `${p.repo || p.localPath || 'Local'} · ${p.latestVersion || '—'}`,
         icon: FolderGit2,
         run: () => {
-          onSelectProject(p.id);
+          onOpenProject(p.id, 'overview');
           onClose();
         },
       })),
       ...services.map((s) => ({
         id: `svc-${s.id}`,
-        group: 'Services & Ports',
+        group: 'Services',
         title: s.name,
-        subtitle: [s.url, s.port ? `:${s.port}` : null, s.dockerImage]
-          .filter(Boolean)
-          .join(' · '),
-        icon: Server,
+        subtitle: [s.url, s.port ? `:${s.port}` : null].filter(Boolean).join(' · '),
+        icon: Globe,
         run: () => {
           onNavigate('services');
           onClose();
         },
       })),
-      ...mods.map((m) => ({
-        id: `mod-${m.id}`,
-        group: 'Mods',
-        title: m.name,
-        subtitle: `${m.gameOrHost} · ${m.installedVersion} → ${m.latestVersion}`,
-        icon: Gamepad2,
-        run: () => {
-          onNavigate('mods');
-          onClose();
-        },
-      })),
       ...envVars.map((e) => ({
         id: `env-${e.id}`,
-        group: 'Variables .env',
+        group: 'Coffre .env',
         title: e.key,
         subtitle: `${e.scope} · ${e.configured ? 'Configurée' : 'Manquante'}${e.note ? ` · ${e.note}` : ''}`,
         icon: KeyRound,
@@ -226,11 +243,11 @@ export function CommandPalette({
     projects,
     envVars,
     services,
-    mods,
     runbooks,
     onClose,
     onNavigate,
-    onSelectProject,
+    onOpenProject,
+    onOpenTools,
     onCopyText,
     onSyncAll,
     onAuditAllDeps,
@@ -240,7 +257,7 @@ export function CommandPalette({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return entries.slice(0, 14);
+    if (!q) return entries.slice(0, 12);
     return entries
       .filter(
         (e) =>
@@ -248,7 +265,7 @@ export function CommandPalette({
           e.subtitle.toLowerCase().includes(q) ||
           e.group.toLowerCase().includes(q)
       )
-      .slice(0, 18);
+      .slice(0, 16);
   }, [entries, query]);
 
   useEffect(() => {
@@ -285,14 +302,14 @@ export function CommandPalette({
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
       >
-        <div className="flex items-center gap-2.5 border-b border-[var(--mr-border-default)] px-4 py-3">
+        <div className="flex items-center gap-2.5 border-b border-[var(--mr-border-subtle)] px-4 py-3">
           <Search className="h-4 w-4 shrink-0 text-[var(--mr-text-tertiary)]" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Aller à un projet, comparer PC vs GitHub, copier une commande, chercher une clé .env…"
+            placeholder="Aller à un projet, chercher une variable .env ou copier une commande…"
             className="w-full bg-transparent text-sm text-[var(--mr-text-primary)] outline-none placeholder:text-[var(--mr-text-tertiary)]"
           />
           <button
@@ -329,8 +346,10 @@ export function CommandPalette({
                   <div className="flex min-w-0 items-center gap-2.5">
                     <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--mr-text-tertiary)]" />
                     <div className="min-w-0">
-                      <p className="truncate font-medium text-[var(--mr-text-primary)]">{item.title}</p>
-                      <p className="truncate font-mono text-[11px] text-[var(--mr-text-secondary)]">
+                      <p className="truncate font-medium text-[var(--mr-text-primary)]">
+                        {item.title}
+                      </p>
+                      <p className="truncate font-mono text-[11px] text-[var(--mr-text-tertiary)]">
                         {item.subtitle}
                       </p>
                     </div>
@@ -345,9 +364,9 @@ export function CommandPalette({
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-[var(--mr-border-default)] px-4 py-2 text-[11px] text-[var(--mr-text-tertiary)]">
+        <div className="flex items-center justify-between border-t border-[var(--mr-border-subtle)] px-4 py-2 text-[11px] text-[var(--mr-text-tertiary)]">
           <span className="flex items-center gap-1.5">
-            <Kbd size="sm">↑↓</Kbd> naviguer · <Kbd size="sm">Entrée</Kbd> exécuter
+            <Kbd size="sm">↑↓</Kbd> naviguer · <Kbd size="sm">Entrée</Kbd> ouvrir
           </span>
           <span className="flex items-center gap-1.5">
             <Kbd size="sm">Échap</Kbd> fermer

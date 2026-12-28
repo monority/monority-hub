@@ -1,6 +1,5 @@
 import {
   ArrowRight,
-  CalendarClock,
   CheckCircle2,
   FolderSearch,
   Globe,
@@ -8,7 +7,6 @@ import {
   Laptop,
   RefreshCw,
   ShieldAlert,
-  Terminal,
 } from 'lucide-react';
 import { Badge, type BadgeTone } from '@monority/ui/badge';
 import { Button } from '@monority/ui/button';
@@ -24,29 +22,25 @@ import {
   PageHeaderTitle,
 } from '@monority/ui/page-header';
 import { StatCard } from '@monority/ui/stat-card';
-import { StatusDot } from '@monority/ui/status-dot';
 import {
   compareProjectLocalVsGitHub,
-  computeModStatus,
   computeProjectHealth,
   daysUntil,
   detectPortConflicts,
 } from '../lib/audit';
-import { formatRelativeDate } from '../lib/github';
 import type {
   ActiveSection,
   EnvVarEntry,
-  HealthStatus,
-  ModItem,
+  ProjectDetailTab,
   RepoEntry,
   RunbookCommand,
   ServiceEntry,
+  ToolsTab,
   WatchItem,
 } from '../types';
 
 interface OverviewViewProps {
   projects: RepoEntry[];
-  mods: ModItem[];
   envVars: EnvVarEntry[];
   services: ServiceEntry[];
   runbooks: RunbookCommand[];
@@ -58,29 +52,22 @@ interface OverviewViewProps {
   onQuickScanWorkspace?: () => void;
   onOpenLocalScanner: () => void;
   onNavigate: (section: ActiveSection) => void;
-  onSelectProject: (projectId: string) => void;
+  onOpenProject: (projectId: string, tab?: ProjectDetailTab) => void;
+  onOpenTools: (tab: ToolsTab) => void;
 }
 
-interface MorningAction {
+interface ActionItem {
   id: string;
   severity: 'critical' | 'warning' | 'info';
-  category: string;
+  source: string;
   title: string;
   detail: string;
   actionLabel: string;
   onAction: () => void;
 }
 
-const HEALTH_BADGE: Record<HealthStatus, { label: string; tone: BadgeTone }> = {
-  up_to_date: { label: 'À jour', tone: 'success' },
-  update_available: { label: 'MAJ dispo', tone: 'info' },
-  attention: { label: 'À vérifier', tone: 'warning' },
-  unknown: { label: 'Non vérifié', tone: 'neutral' },
-};
-
 export function OverviewView({
   projects,
-  mods,
   envVars,
   services,
   runbooks,
@@ -92,7 +79,8 @@ export function OverviewView({
   onQuickScanWorkspace,
   onOpenLocalScanner,
   onNavigate,
-  onSelectProject,
+  onOpenProject,
+  onOpenTools,
 }: OverviewViewProps) {
   const projectHealthList = projects.map((p) => ({
     project: p,
@@ -105,13 +93,15 @@ export function OverviewView({
     (x) => x.pcDiff.status === 'pc_behind' || x.pcDiff.status === 'pc_ahead'
   );
   const pcDriftIds = new Set(pcDriftProjects.map((x) => x.project.id));
+
   const allDeps = projects.flatMap((p) => p.dependencies ?? []);
   const totalVulns = allDeps.reduce((acc, d) => acc + (d.vulnerabilities?.length ?? 0), 0);
   const outdatedDepsCount = allDeps.filter(
     (d) => d.updateKind === 'major' || d.updateKind === 'minor' || d.updateKind === 'patch'
   ).length;
+  const firstVulnProject = projectHealthList.find((x) => x.health.vulnCount > 0)?.project;
+
   const missingEnvVars = envVars.filter((e) => e.required && !e.configured);
-  const modsNeedingUpdate = mods.filter((m) => computeModStatus(m) === 'update_available');
   const portConflicts = detectPortConflicts(services);
   const unreachableServices = services.filter((s) => s.lastProbeStatus === 'unreachable');
   const expiringSslServices = services.filter((s) => {
@@ -123,146 +113,131 @@ export function OverviewView({
     return d !== null && d <= 30;
   });
   const openWatchItems = watchlist.filter((w) => !w.done);
-  const activeReleaseBoards = projects.filter(
-    (p) => p.releaseBoard && p.releaseBoard.stage !== 'synced'
-  );
 
-  const morningQueue: MorningAction[] = [];
+  const actionQueue: ActionItem[] = [];
 
   for (const { project, health } of projectHealthList) {
     if (health.vulnCount > 0) {
-      morningQueue.push({
+      actionQueue.push({
         id: `cve-${project.id}`,
         severity: 'critical',
-        category: 'Sécurité CVE',
-        title: `${project.name} — ${health.vulnCount} vulnérabilité${health.vulnCount > 1 ? 's' : ''} détectée${health.vulnCount > 1 ? 's' : ''}`,
-        detail: 'Identifiée(s) via OSV.dev. Vérifie la version corrigée recommandée.',
-        actionLabel: 'Auditer',
-        onAction: () => onNavigate('dependencies'),
+        source: 'Sécurité CVE',
+        title: `${project.name} — ${health.vulnCount} vulnérabilité${health.vulnCount > 1 ? 's' : ''}`,
+        detail: 'Détectée(s) via OSV.dev. Vérifie la version corrigée.',
+        actionLabel: 'Voir déps',
+        onAction: () => onOpenProject(project.id, 'dependencies'),
       });
     }
   }
 
   for (const svc of unreachableServices) {
-    morningQueue.push({
+    actionQueue.push({
       id: `svc-down-${svc.id}`,
       severity: 'critical',
-      category: 'Uptime',
-      title: `${svc.name} injoignable${svc.lastProbeCode ? ` (HTTP ${svc.lastProbeCode})` : ''}`,
-      detail: svc.url || svc.provider || 'Dernière sonde serveur en échec',
-      actionLabel: 'Services',
+      source: 'Service hors ligne',
+      title: `${svc.name}${svc.lastProbeCode ? ` (HTTP ${svc.lastProbeCode})` : ''}`,
+      detail: svc.url || svc.provider || 'Dernière vérification en échec',
+      actionLabel: 'Vérifier',
       onAction: () => onNavigate('services'),
     });
   }
 
   for (const [port, list] of portConflicts.entries()) {
-    morningQueue.push({
+    actionQueue.push({
       id: `port-${port}`,
       severity: 'critical',
-      category: 'Conflit port',
-      title: `Port local :${port} partagé entre ${list.length} services`,
+      source: 'Conflit de port',
+      title: `Port :${port} partagé par ${list.length} services`,
       detail: list.map((s) => s.name).join(' · '),
-      actionLabel: 'Services',
+      actionLabel: 'Corriger',
       onAction: () => onNavigate('services'),
     });
   }
 
   if (missingEnvVars.length > 0) {
-    const affectedProjectIds = new Set(missingEnvVars.map((e) => e.projectId));
-    morningQueue.push({
+    const affectedProjectIds = Array.from(new Set(missingEnvVars.map((e) => e.projectId)));
+    actionQueue.push({
       id: 'env-missing',
       severity: 'critical',
-      category: 'Coffre .env',
-      title: `${missingEnvVars.length} variable${missingEnvVars.length > 1 ? 's' : ''} requise${missingEnvVars.length > 1 ? 's' : ''} non renseignée${missingEnvVars.length > 1 ? 's' : ''}`,
-      detail: `${affectedProjectIds.size} projet${affectedProjectIds.size > 1 ? 's' : ''} concerné${affectedProjectIds.size > 1 ? 's' : ''} (${missingEnvVars
+      source: 'Coffre .env',
+      title: `${missingEnvVars.length} variable${missingEnvVars.length > 1 ? 's' : ''} requise${missingEnvVars.length > 1 ? 's' : ''} manquante${missingEnvVars.length > 1 ? 's' : ''}`,
+      detail: missingEnvVars
         .slice(0, 3)
         .map((e) => e.key)
-        .join(', ')}${missingEnvVars.length > 3 ? '…' : ''})`,
+        .join(', ')
+        .concat(missingEnvVars.length > 3 ? '…' : ''),
       actionLabel: 'Compléter',
-      onAction: () => onNavigate('env'),
+      onAction: () =>
+        affectedProjectIds.length === 1
+          ? onOpenProject(affectedProjectIds[0], 'env')
+          : onNavigate('env'),
     });
   }
 
   for (const { project, pcDiff } of pcDriftProjects) {
-    morningQueue.push({
+    actionQueue.push({
       id: `pcdiff-${project.id}`,
       severity: pcDiff.status === 'pc_behind' ? 'warning' : 'info',
-      category: 'PC vs GitHub',
+      source: 'PC vs GitHub',
       title: `${project.name} — ${pcDiff.label}`,
       detail: pcDiff.detail,
-      actionLabel: 'Comparer',
-      onAction: () => onNavigate('pc-sync'),
+      actionLabel: 'Ouvrir',
+      onAction: () => onOpenProject(project.id, 'overview'),
     });
   }
 
   for (const svc of expiringSslServices) {
     const d = daysUntil(svc.sslExpiresAt);
-    morningQueue.push({
+    actionQueue.push({
       id: `svc-ssl-${svc.id}`,
       severity: d !== null && d <= 7 ? 'critical' : 'warning',
-      category: 'Certificat SSL',
+      source: 'Certificat SSL',
       title: `SSL ${svc.name} expire ${d !== null && d < 0 ? `depuis ${Math.abs(d)} j` : d === 0 ? 'aujourd’hui' : `dans ${d} j`}`,
       detail: [svc.sslIssuer, svc.url].filter(Boolean).join(' · ') || 'Renouvellement TLS requis',
-      actionLabel: 'Scanner',
+      actionLabel: 'Services',
       onAction: () => onNavigate('services'),
     });
   }
 
   for (const svc of expiringServices) {
     const d = daysUntil(svc.expiresAt);
-    morningQueue.push({
+    actionQueue.push({
       id: `svc-exp-${svc.id}`,
       severity: d !== null && d <= 7 ? 'critical' : 'warning',
-      category: 'Domaine',
+      source: 'Domaine',
       title: `${svc.name} expire ${d !== null && d < 0 ? `depuis ${Math.abs(d)} j` : d === 0 ? 'aujourd’hui' : `dans ${d} j`}`,
       detail: svc.url || svc.registrar || svc.provider || 'Renouvellement requis',
-      actionLabel: 'Vérifier',
+      actionLabel: 'Services',
       onAction: () => onNavigate('services'),
     });
   }
 
   for (const { project, health } of projectHealthList) {
     const remainingIssues = health.issues.filter((issue) => {
-      if (issue.kind === 'cve') return false;
-      if (issue.kind === 'missing_env') return false;
+      if (issue.kind === 'cve' || issue.kind === 'missing_env') return false;
       if (issue.kind === 'version_behind' && pcDriftIds.has(project.id)) return false;
       return true;
     });
     if (remainingIssues.length > 0) {
-      morningQueue.push({
+      actionQueue.push({
         id: `proj-${project.id}`,
         severity: remainingIssues.some((i) => i.severity === 'warning') ? 'warning' : 'info',
-        category: 'Projet',
+        source: 'Projet',
         title: project.name,
         detail: remainingIssues.map((i) => i.title).join(' · '),
         actionLabel: 'Ouvrir',
-        onAction: () => onSelectProject(project.id),
+        onAction: () => onOpenProject(project.id, 'overview'),
       });
     }
-  }
-
-  if (modsNeedingUpdate.length > 0) {
-    morningQueue.push({
-      id: 'mods-update',
-      severity: 'warning',
-      category: 'Mods',
-      title: `${modsNeedingUpdate.length} mod${modsNeedingUpdate.length > 1 ? 's' : ''} à mettre à jour`,
-      detail: modsNeedingUpdate
-        .slice(0, 3)
-        .map((m) => `${m.name} (${m.installedVersion} → ${m.latestVersion})`)
-        .join(' · '),
-      actionLabel: 'Voir mods',
-      onAction: () => onNavigate('mods'),
-    });
   }
 
   for (const item of openWatchItems) {
     const d = daysUntil(item.dueDate);
     if (d !== null && d <= 30) {
-      morningQueue.push({
+      actionQueue.push({
         id: `watch-${item.id}`,
         severity: d <= 7 ? 'critical' : 'warning',
-        category: 'Échéance',
+        source: 'Rappel',
         title: item.title,
         detail:
           d < 0
@@ -270,41 +245,36 @@ export function OverviewView({
             : d === 0
               ? 'Échéance aujourd’hui'
               : `Dans ${d} j`,
-        actionLabel: 'Veille',
-        onAction: () => onNavigate('watchlist'),
+        actionLabel: 'Voir',
+        onAction: () => onOpenTools('watchlist'),
       });
     }
   }
 
-  for (const project of activeReleaseBoards) {
-    const board = project.releaseBoard!;
-    const done = board.checklist.filter((c) => c.done).length;
-    morningQueue.push({
-      id: `rel-${project.id}`,
-      severity: 'info',
-      category: 'Release',
-      title: `${project.name} ${board.targetVersion}`,
-      detail: `Checklist : ${done}/${board.checklist.length} étapes validées`,
-      actionLabel: 'Kanban',
-      onAction: () => onNavigate('releases'),
-    });
-  }
-
-  const criticalCount = morningQueue.filter((a) => a.severity === 'critical').length;
+  const criticalCount = actionQueue.filter((a) => a.severity === 'critical').length;
   const pinnedRunbooks = runbooks.filter((r) => r.pinned).slice(0, 4);
 
+  // Show pinned projects first, then most recently synced (max 5)
+  const quickProjects = [...projectHealthList]
+    .sort((a, b) => {
+      if (Boolean(a.project.pinned) !== Boolean(b.project.pinned)) {
+        return a.project.pinned ? -1 : 1;
+      }
+      return (b.project.lastSyncedAt ?? '').localeCompare(a.project.lastSyncedAt ?? '');
+    })
+    .slice(0, 5);
+
   return (
-    <div className="space-y-6">
-      {/* Page Header */}
+    <div className="space-y-8">
       <PageHeader>
         <PageHeaderMain>
-          <PageHeaderTitle>Tableau de bord</PageHeaderTitle>
+          <PageHeaderTitle>Accueil</PageHeaderTitle>
           <PageHeaderDescription>
             {projects.length} projet{projects.length > 1 ? 's' : ''} · {services.length} service
             {services.length > 1 ? 's' : ''} ·{' '}
-            {morningQueue.length === 0
-              ? 'aucun point bloquant'
-              : `${morningQueue.length} point${morningQueue.length > 1 ? 's' : ''} à traiter`}
+            {actionQueue.length === 0
+              ? 'tout est à jour'
+              : `${actionQueue.length} point${actionQueue.length > 1 ? 's' : ''} à vérifier`}
           </PageHeaderDescription>
         </PageHeaderMain>
         <PageHeaderActions>
@@ -326,25 +296,25 @@ export function OverviewView({
             iconLeading={<RefreshCw className="h-3.5 w-3.5" />}
             onClick={onSyncAll}
           >
-            Tout sync
+            Tout synchroniser
           </Button>
         </PageHeaderActions>
       </PageHeader>
 
-      {/* Unified flat segmented hairline KPI strip (zero floating gradient cards) */}
+      {/* Clean segmented summary strip */}
       <MetricGrid columns={4} variant="segmented">
         <button
           type="button"
-          onClick={() => onNavigate('pc-sync')}
+          onClick={() => onNavigate('projects')}
           className="block w-full text-left transition-colors hover:bg-[var(--mr-bg-sunken)]/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--mr-accent-solid)]"
         >
           <StatCard
-            label="Projets · PC vs GitHub"
+            label="Projets"
             value={projects.length}
             description={
               pcDriftProjects.length > 0
-                ? `${pcDriftProjects.length} écart(s) · ${upToDateProjects} à jour`
-                : `${upToDateProjects} à jour · ${activeReleaseBoards.length} release(s)`
+                ? `${pcDriftProjects.length} écart(s) PC/GitHub`
+                : `${upToDateProjects} à jour`
             }
             tone="neutral"
             icon={<Laptop className="h-4 w-4" />}
@@ -353,16 +323,20 @@ export function OverviewView({
 
         <button
           type="button"
-          onClick={() => onNavigate('dependencies')}
+          onClick={() =>
+            firstVulnProject
+              ? onOpenProject(firstVulnProject.id, 'dependencies')
+              : onNavigate('projects')
+          }
           className="block w-full text-left transition-colors hover:bg-[var(--mr-bg-sunken)]/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--mr-accent-solid)]"
         >
           <StatCard
-            label="Sécurité & dépendances"
+            label="Dépendances & CVE"
             value={totalVulns > 0 ? `${totalVulns} CVE` : outdatedDepsCount}
             description={
               allDeps.length > 0
                 ? `${outdatedDepsCount} MAJ sur ${allDeps.length} paquets`
-                : 'Aucun manifeste audité'
+                : 'Aucun audit lancé'
             }
             tone="neutral"
             icon={<ShieldAlert className="h-4 w-4" />}
@@ -375,9 +349,9 @@ export function OverviewView({
           className="block w-full text-left transition-colors hover:bg-[var(--mr-bg-sunken)]/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--mr-accent-solid)]"
         >
           <StatCard
-            label="Coffre .env (AES)"
+            label="Coffre .env"
             value={missingEnvVars.length}
-            description={`manquante${missingEnvVars.length > 1 ? 's' : ''} sur ${envVars.length} variables`}
+            description={`manquante${missingEnvVars.length > 1 ? 's' : ''} sur ${envVars.length}`}
             tone="neutral"
             icon={<KeyRound className="h-4 w-4" />}
           />
@@ -392,9 +366,11 @@ export function OverviewView({
             label="Services & Domaines"
             value={services.length}
             description={
-              portConflicts.size > 0
-                ? `${portConflicts.size} conflit(s) de port`
-                : `${mods.length} mods · ${openWatchItems.length} rappel(s)`
+              unreachableServices.length > 0
+                ? `${unreachableServices.length} hors ligne`
+                : portConflicts.size > 0
+                  ? `${portConflicts.size} conflit(s) de port`
+                  : `${openWatchItems.length} rappel(s) actif(s)`
             }
             tone="neutral"
             icon={<Globe className="h-4 w-4" />}
@@ -402,56 +378,36 @@ export function OverviewView({
         </button>
       </MetricGrid>
 
-      {/* Asymmetric 12-Column Command Center */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        {/* Primary Column (8 cols): Priority Queue + Projects Health Table */}
-        <div className="space-y-6 xl:col-span-8">
-          {/* Priority Queue */}
-          <Card padding="none" className="overflow-hidden">
-            <div className="flex items-center justify-between border-b border-[var(--mr-border-subtle)] px-5 py-3">
-              <div className="flex items-center gap-2.5">
-                <StatusDot
-                  size="sm"
-                  tone={
-                    criticalCount > 0 ? 'danger' : morningQueue.length > 0 ? 'warning' : 'success'
-                  }
-                  label="Statut global"
-                />
-                <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
-                  À traiter maintenant
-                </h2>
-                <Badge
-                  size="sm"
-                  variant="subtle"
-                  tone={
-                    criticalCount > 0 ? 'danger' : morningQueue.length > 0 ? 'warning' : 'success'
-                  }
-                  className="font-mono tabular-nums"
-                >
-                  {morningQueue.length}
-                </Badge>
-              </div>
-              {morningQueue.length > 0 && (
-                <span className="text-xs text-[var(--mr-text-tertiary)]">
-                  {criticalCount > 0
-                    ? `${criticalCount} critique${criticalCount > 1 ? 's' : ''}`
-                    : 'Aucune urgence critique'}
-                </span>
-              )}
-            </div>
+      {/* Main 2-column airy layout */}
+      <div className="grid grid-cols-1 gap-8 xl:grid-cols-12">
+        {/* Left: Action queue */}
+        <section className="xl:col-span-8">
+          <div className="mb-3 flex items-baseline justify-between">
+            <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
+              À traiter aujourd’hui
+            </h2>
+            {actionQueue.length > 0 && (
+              <span className="font-mono text-xs tabular-nums text-[var(--mr-text-tertiary)]">
+                {criticalCount > 0
+                  ? `${criticalCount} critique${criticalCount > 1 ? 's' : ''} · ${actionQueue.length} au total`
+                  : `${actionQueue.length} élément${actionQueue.length > 1 ? 's' : ''}`}
+              </span>
+            )}
+          </div>
 
-            {morningQueue.length === 0 ? (
-              <div className="p-7">
+          <Card padding="none" className="overflow-hidden">
+            {actionQueue.length === 0 ? (
+              <div className="p-10">
                 <EmptyState
                   icon={<CheckCircle2 className="h-6 w-6 text-emerald-600 dark:text-emerald-400" />}
                   title="Tout est au vert"
-                  description="Aucune CVE détectée, aucune variable .env manquante, aucun conflit de port et aucun écart critique PC/GitHub."
+                  description="Aucune CVE, aucune variable .env requise manquante, aucun service hors ligne et aucun écart critique."
                 />
               </div>
             ) : (
               <div className="divide-y divide-[var(--mr-border-subtle)]">
-                {morningQueue.map((item) => {
-                  const badgeTone: BadgeTone =
+                {actionQueue.map((item) => {
+                  const tone: BadgeTone =
                     item.severity === 'critical'
                       ? 'danger'
                       : item.severity === 'warning'
@@ -460,14 +416,20 @@ export function OverviewView({
                   return (
                     <div
                       key={item.id}
-                      className="flex flex-col gap-2 px-5 py-3 transition-colors hover:bg-[var(--mr-bg-sunken)]/50 sm:flex-row sm:items-center sm:justify-between"
+                      className="flex flex-col gap-3 px-5 py-4 transition-colors hover:bg-[var(--mr-bg-sunken)]/45 sm:flex-row sm:items-center sm:justify-between"
                     >
-                      <div className="min-w-0 space-y-0.5">
+                      <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <Badge size="sm" variant="subtle" tone={badgeTone} dot>
-                            {item.category}
-                          </Badge>
-                          <span className="text-[13px] font-medium text-[var(--mr-text-primary)]">
+                          {item.severity !== 'info' ? (
+                            <Badge size="sm" variant="subtle" tone={tone}>
+                              {item.source}
+                            </Badge>
+                          ) : (
+                            <span className="text-xs font-medium text-[var(--mr-text-tertiary)]">
+                              {item.source}
+                            </span>
+                          )}
+                          <span className="text-sm font-medium text-[var(--mr-text-primary)]">
                             {item.title}
                           </span>
                         </div>
@@ -490,165 +452,78 @@ export function OverviewView({
               </div>
             )}
           </Card>
+        </section>
 
-          {/* Projects Health Table (Always Visible) */}
-          <Card padding="none" className="overflow-hidden">
-            <div className="flex items-center justify-between border-b border-[var(--mr-border-subtle)] px-5 py-3">
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
-                  Santé des projets
-                </h2>
-                <span className="font-mono text-xs tabular-nums text-[var(--mr-text-tertiary)]">
-                  {upToDateProjects}/{projects.length} à jour
-                </span>
-              </div>
-              <Button size="sm" variant="ghost" onClick={() => onNavigate('projects')}>
-                Gérer →
-              </Button>
-            </div>
-            {projectHealthList.length === 0 ? (
-              <div className="px-5 py-8 text-center text-xs text-[var(--mr-text-secondary)]">
-                Aucun projet suivi. Lance un scan PC ou importe un dépôt GitHub.
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)]/60 text-[var(--mr-text-secondary)]">
-                    <tr>
-                      <th className="px-5 py-2 font-medium">Projet</th>
-                      <th className="px-4 py-2 font-medium">PC / GitHub</th>
-                      <th className="px-4 py-2 font-medium">État</th>
-                      <th className="px-5 py-2 text-right font-medium">Sync</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--mr-border-subtle)]">
-                    {projectHealthList.map(({ project, health, pcDiff }) => {
-                      const b = HEALTH_BADGE[health.status];
-                      return (
-                        <tr
-                          key={project.id}
-                          onClick={() => onSelectProject(project.id)}
-                          className="cursor-pointer transition-colors hover:bg-[var(--mr-bg-sunken)]/55"
-                        >
-                          <td className="px-5 py-2.5">
-                            <p className="font-medium text-[var(--mr-text-primary)]">
-                              {project.name}
-                            </p>
-                            <p className="font-mono text-[11px] text-[var(--mr-text-tertiary)]">
-                              {project.repo || project.localPath || 'Local'}
-                            </p>
-                          </td>
-                          <td className="px-4 py-2.5 font-mono tabular-nums text-[var(--mr-text-secondary)]">
-                            {pcDiff.localVersion ?? '—'} / {pcDiff.githubVersion ?? '—'}
-                          </td>
-                          <td className="px-4 py-2.5">
-                            <Badge size="sm" variant="subtle" tone={b.tone} dot>
-                              {b.label}
-                            </Badge>
-                          </td>
-                          <td className="px-5 py-2.5 text-right font-mono tabular-nums text-[var(--mr-text-tertiary)]">
-                            {formatRelativeDate(project.lastSyncedAt)}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </Card>
-        </div>
-
-        {/* Right Context Rail (4 cols): Quick Actions + Pinned Runbooks + Deadlines */}
-        <div className="space-y-4 xl:col-span-4">
-          {/* Quick Actions */}
-          <Card padding="none" className="overflow-hidden">
-            <div className="border-b border-[var(--mr-border-subtle)] px-4 py-3">
+        {/* Right: Quick Projects + Pinned Commands */}
+        <aside className="space-y-6 xl:col-span-4">
+          <section>
+            <div className="mb-3 flex items-baseline justify-between">
               <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
-                Actions rapides
+                Accès rapide projets
               </h2>
-            </div>
-            <div className="divide-y divide-[var(--mr-border-subtle)]">
               <button
                 type="button"
-                onClick={onOpenLocalScanner}
-                className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[var(--mr-bg-sunken)]/55"
+                onClick={() => onNavigate('projects')}
+                className="text-xs text-[var(--mr-text-secondary)] transition-colors hover:text-[var(--mr-text-primary)]"
               >
-                <span className="flex min-w-0 items-center gap-2.5">
-                  <FolderSearch className="h-4 w-4 shrink-0 text-[var(--mr-text-secondary)]" />
-                  <span className="min-w-0">
-                    <span className="block text-xs font-medium text-[var(--mr-text-primary)]">
-                      Scanner un dossier PC
-                    </span>
-                    <span className="block truncate text-[11px] text-[var(--mr-text-tertiary)]">
-                      Détecter projets, versions et .env
-                    </span>
-                  </span>
-                </span>
-                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--mr-text-tertiary)]" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onNavigate('dependencies')}
-                className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[var(--mr-bg-sunken)]/55"
-              >
-                <span className="flex min-w-0 items-center gap-2.5">
-                  <ShieldAlert className="h-4 w-4 shrink-0 text-[var(--mr-text-secondary)]" />
-                  <span className="min-w-0">
-                    <span className="block text-xs font-medium text-[var(--mr-text-primary)]">
-                      Auditer dépendances & CVE
-                    </span>
-                    <span className="block truncate text-[11px] text-[var(--mr-text-tertiary)]">
-                      npm, Cargo, Python & OSV.dev
-                    </span>
-                  </span>
-                </span>
-                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--mr-text-tertiary)]" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onNavigate('env')}
-                className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[var(--mr-bg-sunken)]/55"
-              >
-                <span className="flex min-w-0 items-center gap-2.5">
-                  <KeyRound className="h-4 w-4 shrink-0 text-[var(--mr-text-secondary)]" />
-                  <span className="min-w-0">
-                    <span className="block text-xs font-medium text-[var(--mr-text-primary)]">
-                      Ouvrir le coffre .env
-                    </span>
-                    <span className="block truncate text-[11px] text-[var(--mr-text-tertiary)]">
-                      {envVars.length} variables · AES-256-GCM
-                    </span>
-                  </span>
-                </span>
-                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--mr-text-tertiary)]" />
+                Tous voir →
               </button>
             </div>
-          </Card>
+            <Card padding="none" className="divide-y divide-[var(--mr-border-subtle)] overflow-hidden">
+              {quickProjects.length === 0 ? (
+                <p className="px-4 py-6 text-xs text-[var(--mr-text-secondary)]">
+                  Aucun projet suivi pour le moment.
+                </p>
+              ) : (
+                quickProjects.map(({ project, health, pcDiff }) => (
+                  <button
+                    key={project.id}
+                    type="button"
+                    onClick={() => onOpenProject(project.id, 'overview')}
+                    className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--mr-bg-sunken)]/45"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-[var(--mr-text-primary)]">
+                        {project.name}
+                      </p>
+                      <p className="truncate font-mono text-xs tabular-nums text-[var(--mr-text-tertiary)]">
+                        {pcDiff.localVersion ?? '—'} / {pcDiff.githubVersion ?? '—'}
+                      </p>
+                    </div>
+                    {health.status === 'attention' ? (
+                      <Badge size="sm" variant="subtle" tone="warning">
+                        À vérifier
+                      </Badge>
+                    ) : (
+                      <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--mr-text-tertiary)]" />
+                    )}
+                  </button>
+                ))
+              )}
+            </Card>
+          </section>
 
-          {/* Pinned Runbooks with 1-click CopyButton */}
-          <Card padding="none" className="overflow-hidden">
-            <div className="flex items-center justify-between border-b border-[var(--mr-border-subtle)] px-4 py-3">
-              <div className="flex items-center gap-2">
-                <Terminal className="h-3.5 w-3.5 text-[var(--mr-text-tertiary)]" />
-                <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
-                  Commandes épinglées
-                </h2>
-              </div>
-              <Button size="sm" variant="ghost" onClick={() => onNavigate('runbooks')}>
-                Tout →
-              </Button>
+          <section>
+            <div className="mb-3 flex items-baseline justify-between">
+              <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
+                Commandes épinglées
+              </h2>
+              <button
+                type="button"
+                onClick={() => onOpenTools('runbooks')}
+                className="text-xs text-[var(--mr-text-secondary)] transition-colors hover:text-[var(--mr-text-primary)]"
+              >
+                Runbooks →
+              </button>
             </div>
-            <div className="divide-y divide-[var(--mr-border-subtle)]">
+            <Card padding="none" className="divide-y divide-[var(--mr-border-subtle)] overflow-hidden">
               {pinnedRunbooks.length === 0 ? (
-                <p className="px-4 py-5 text-xs text-[var(--mr-text-secondary)]">
-                  Épingle une commande dans Runbooks pour la copier en un clic ici.
+                <p className="px-4 py-6 text-xs text-[var(--mr-text-secondary)]">
+                  Épingle une commande dans Outils pour la copier ici en un clic.
                 </p>
               ) : (
                 pinnedRunbooks.map((rb) => (
-                  <div key={rb.id} className="flex items-center justify-between gap-2 px-4 py-2.5">
+                  <div key={rb.id} className="flex items-center justify-between gap-2 px-4 py-3">
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-xs font-medium text-[var(--mr-text-primary)]">
                         {rb.title}
@@ -661,59 +536,9 @@ export function OverviewView({
                   </div>
                 ))
               )}
-            </div>
-          </Card>
-
-          {/* Watchlist & Deadlines */}
-          <Card padding="none" className="overflow-hidden">
-            <div className="flex items-center justify-between border-b border-[var(--mr-border-subtle)] px-4 py-3">
-              <div className="flex items-center gap-2">
-                <CalendarClock className="h-3.5 w-3.5 text-[var(--mr-text-tertiary)]" />
-                <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
-                  Prochaines échéances
-                </h2>
-              </div>
-              <Button size="sm" variant="ghost" onClick={() => onNavigate('watchlist')}>
-                Veille →
-              </Button>
-            </div>
-            <div className="divide-y divide-[var(--mr-border-subtle)]">
-              {openWatchItems.length === 0 ? (
-                <p className="px-4 py-5 text-xs text-[var(--mr-text-secondary)]">
-                  Aucun rappel ou échéance en cours.
-                </p>
-              ) : (
-                openWatchItems.slice(0, 5).map((w) => {
-                  const d = daysUntil(w.dueDate);
-                  return (
-                    <div
-                      key={w.id}
-                      className="flex items-center justify-between gap-2 px-4 py-2.5"
-                    >
-                      <p className="truncate text-xs font-medium text-[var(--mr-text-primary)]">
-                        {w.title}
-                      </p>
-                      <Badge
-                        size="sm"
-                        variant="subtle"
-                        tone={
-                          d !== null && d <= 7
-                            ? 'danger'
-                            : d !== null && d <= 30
-                              ? 'warning'
-                              : 'neutral'
-                        }
-                        className="shrink-0 font-mono tabular-nums"
-                      >
-                        {d === null ? 'Sans date' : d < 0 ? `-${Math.abs(d)} j` : `${d} j`}
-                      </Badge>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </Card>
-        </div>
+            </Card>
+          </section>
+        </aside>
       </div>
     </div>
   );

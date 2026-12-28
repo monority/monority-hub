@@ -2,25 +2,23 @@ import { useMemo, useState } from 'react';
 import {
   Activity,
   BookmarkPlus,
-  Download,
   ExternalLink,
   Globe,
   Pencil,
   Plus,
   Radar,
   RefreshCw,
-  Server,
-  ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import { Badge, type BadgeTone } from '@monority/ui/badge';
+import { Badge } from '@monority/ui/badge';
 import { Button } from '@monority/ui/button';
 import { Callout } from '@monority/ui/callout';
 import { Card } from '@monority/ui/card';
-import { Divider } from '@monority/ui/divider';
+import { DataList, type DataListItem } from '@monority/ui/data-list';
 import { EmptyState } from '@monority/ui/empty-state';
 import { IconButton } from '@monority/ui/icon-button';
 import { Input } from '@monority/ui/input';
+import { Modal } from '@monority/ui/modal';
 import {
   PageHeader,
   PageHeaderActions,
@@ -35,7 +33,6 @@ import { StatusDot } from '@monority/ui/status-dot';
 import { Tooltip } from '@monority/ui/tooltip';
 import { probeUptimeServer, scanDomainServer } from '../lib/apiClient';
 import { daysUntil, detectPortConflicts, safeExternalUrl } from '../lib/audit';
-import { formatRelativeDate } from '../lib/github';
 import type {
   DomainScanReport,
   RepoEntry,
@@ -54,22 +51,15 @@ interface ServicesViewProps {
   onSaveDomainScan: (report: DomainScanReport) => void;
 }
 
+type FilterGroup = 'all' | 'domains' | 'apps' | 'infra';
+
 const KIND_LABELS: Record<ServiceKind, string> = {
   domain: 'Domaine',
   web_app: 'App Web',
-  api: 'API / Endpoint',
+  api: 'API',
   local_port: 'Port local',
   docker: 'Docker',
   database: 'Base de données',
-};
-
-const KIND_TONES: Record<ServiceKind, BadgeTone> = {
-  domain: 'info',
-  web_app: 'accent',
-  api: 'info',
-  local_port: 'neutral',
-  docker: 'neutral',
-  database: 'warning',
 };
 
 function isLocalhostUrl(raw?: string): boolean {
@@ -102,12 +92,25 @@ export function ServicesView({
   onDeleteService,
   onSaveDomainScan,
 }: ServicesViewProps) {
-  const [kindFilter, setKindFilter] = useState<'all' | ServiceKind>('all');
-  const [showForm, setShowForm] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [filterGroup, setFilterGroup] = useState<FilterGroup>('all');
   const [probingIds, setProbingIds] = useState<Set<string>>(new Set());
   const [probingAll, setProbingAll] = useState(false);
 
+  // Add / Edit service modal
+  const [formModalOpen, setFormModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [name, setName] = useState('');
+  const [kind, setKind] = useState<ServiceKind>('domain');
+  const [projectId, setProjectId] = useState('');
+  const [url, setUrl] = useState('');
+  const [port, setPort] = useState('');
+  const [dockerImage, setDockerImage] = useState('');
+  const [expiresAt, setExpiresAt] = useState('');
+  const [provider, setProvider] = useState('');
+  const [notes, setNotes] = useState('');
+
+  // Domain scan modal
+  const [scanModalOpen, setScanModalOpen] = useState(false);
   const [scanInput, setScanInput] = useState('monority.dev');
   const [scanningDomain, setScanningDomain] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
@@ -115,17 +118,6 @@ export function ServicesView({
     const keys = Object.keys(domainScans);
     return keys[0] ?? null;
   });
-
-  const [name, setName] = useState('');
-  const [kind, setKind] = useState<ServiceKind>('domain');
-  const [projectId, setProjectId] = useState('');
-  const [url, setUrl] = useState('');
-  const [port, setPort] = useState('');
-  const [dockerImage, setDockerImage] = useState('');
-  const [containerName, setContainerName] = useState('');
-  const [expiresAt, setExpiresAt] = useState('');
-  const [provider, setProvider] = useState('');
-  const [notes, setNotes] = useState('');
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
   const portConflicts = useMemo(() => detectPortConflicts(services), [services]);
@@ -155,9 +147,15 @@ export function ServicesView({
   }, [projects, trackedHosts]);
 
   const filtered = useMemo(() => {
-    return services.filter((s) => (kindFilter === 'all' ? true : s.kind === kindFilter));
-  }, [services, kindFilter]);
+    return services.filter((s) => {
+      if (filterGroup === 'all') return true;
+      if (filterGroup === 'domains') return s.kind === 'domain';
+      if (filterGroup === 'apps') return s.kind === 'web_app' || s.kind === 'api';
+      return s.kind === 'local_port' || s.kind === 'docker' || s.kind === 'database';
+    });
+  }, [services, filterGroup]);
 
+  const unreachableCount = services.filter((s) => s.lastProbeStatus === 'unreachable').length;
   const activeReport = activeScanDomain ? domainScans[activeScanDomain] ?? null : null;
   const activeReportTracked = activeReport
     ? trackedHosts.has(activeReport.domain.toLowerCase())
@@ -171,22 +169,17 @@ export function ServicesView({
     setUrl('');
     setPort('');
     setDockerImage('');
-    setContainerName('');
     setExpiresAt('');
     setProvider('');
     setNotes('');
   };
 
-  const openCreateForm = () => {
-    if (showForm && !editingId) {
-      setShowForm(false);
-      return;
-    }
+  const openCreateModal = () => {
     resetForm();
-    setShowForm(true);
+    setFormModalOpen(true);
   };
 
-  const openEditForm = (svc: ServiceEntry) => {
+  const openEditModal = (svc: ServiceEntry) => {
     setEditingId(svc.id);
     setName(svc.name);
     setKind(svc.kind);
@@ -194,11 +187,10 @@ export function ServicesView({
     setUrl(svc.url ?? '');
     setPort(svc.port ? String(svc.port) : '');
     setDockerImage(svc.dockerImage ?? '');
-    setContainerName(svc.containerName ?? '');
     setExpiresAt(svc.expiresAt ?? '');
     setProvider(svc.provider ?? svc.registrar ?? '');
     setNotes(svc.notes ?? '');
-    setShowForm(true);
+    setFormModalOpen(true);
   };
 
   const probeOne = async (service: ServiceEntry) => {
@@ -213,13 +205,12 @@ export function ServicesView({
         latencyMs: res.data.latencyMs,
         error: res.data.error,
       };
-      const nextHistory = [...(service.uptimeHistory ?? []), sample].slice(-40);
       onUpdateService(service.id, {
         lastProbeStatus: sample.ok ? 'reachable' : 'unreachable',
         lastProbeCode: sample.statusCode,
         lastProbeMs: sample.latencyMs,
         lastProbedAt: sample.checkedAt,
-        uptimeHistory: nextHistory,
+        uptimeHistory: [...(service.uptimeHistory ?? []), sample].slice(-40),
       });
     }
     setProbingIds((prev) => {
@@ -241,6 +232,7 @@ export function ServicesView({
   const runDomainScan = async (domainTarget: string, linkedService?: ServiceEntry) => {
     const cleaned = domainTarget.trim();
     if (!cleaned) return;
+    setScanModalOpen(true);
     setScanningDomain(true);
     setScanError(null);
     setScanInput(cleaned);
@@ -318,7 +310,7 @@ export function ServicesView({
         kind: 'web_app',
         projectId: item.project.id,
         url: item.url,
-        notes: `Importé depuis le projet ${item.project.name}`,
+        notes: `Importé depuis ${item.project.name}`,
       });
     }
   };
@@ -340,7 +332,6 @@ export function ServicesView({
       url: normalizedUrl,
       port: parsedPort && Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : undefined,
       dockerImage: kind === 'docker' ? dockerImage.trim() || undefined : undefined,
-      containerName: kind === 'docker' ? containerName.trim() || undefined : undefined,
       expiresAt: kind === 'domain' ? expiresAt || undefined : undefined,
       provider: provider.trim() || undefined,
       notes: notes.trim() || undefined,
@@ -353,478 +344,153 @@ export function ServicesView({
     }
 
     resetForm();
-    setShowForm(false);
+    setFormModalOpen(false);
   };
 
-  const cachedDomainKeys = Object.keys(domainScans);
-  const showPortField = kind !== 'domain';
-  const showDockerFields = kind === 'docker';
-  const showExpiryField = kind === 'domain';
+  const scanReportItems: DataListItem[] = activeReport
+    ? [
+        {
+          label: 'HTTP',
+          value: (
+            <span className="font-mono tabular-nums">
+              {activeReport.http.ok ? `HTTP ${activeReport.http.statusCode}` : 'Échec'} ·{' '}
+              {activeReport.http.latencyMs} ms · Sécurité {activeReport.http.securityScore}/5
+            </span>
+          ),
+        },
+        {
+          label: 'Certificat SSL',
+          value: activeReport.tls.valid ? (
+            <span>
+              Valide ({activeReport.tls.daysRemaining ?? '?'} j restants) ·{' '}
+              {activeReport.tls.issuer || 'CA'}
+            </span>
+          ) : (
+            <span className="text-red-600 dark:text-red-400">
+              {activeReport.tls.error || 'Invalide'}
+            </span>
+          ),
+        },
+        {
+          label: 'DNS (A / MX)',
+          value: (
+            <span className="font-mono text-xs">
+              {activeReport.dns.a.slice(0, 2).join(', ') || 'Aucun A'} · SPF{' '}
+              {activeReport.dns.hasSpf ? 'OK' : '—'} · DMARC {activeReport.dns.hasDmarc ? 'OK' : '—'}
+            </span>
+          ),
+        },
+        {
+          label: 'Registrar / Expiration',
+          value: activeReport.rdap.expiresAt
+            ? `${activeReport.rdap.registrar || 'RDAP'} · expire le ${activeReport.rdap.expiresAt}`
+            : activeReport.rdap.error || 'Non disponible via RDAP',
+        },
+      ]
+    : [];
 
   return (
     <div className="space-y-6">
       <PageHeader>
         <PageHeaderMain>
-          <PageHeaderTitle>Services, Domaines &amp; Uptime</PageHeaderTitle>
+          <PageHeaderTitle>Services &amp; Domaines</PageHeaderTitle>
           <PageHeaderDescription>
-            Surveille tes domaines, sites web, APIs, ports locaux, conteneurs Docker et bases de données — chaque entrée est modifiable ou supprimable.
+            {services.length} service{services.length > 1 ? 's' : ''}
+            {unreachableCount > 0 ? ` · ${unreachableCount} hors ligne` : ''}
+            {portConflicts.size > 0 ? ` · ${portConflicts.size} conflit(s) de port` : ''}
           </PageHeaderDescription>
         </PageHeaderMain>
 
         <PageHeaderActions>
-          {importableProjectUrls.length > 0 && (
-            <Tooltip content={importableProjectUrls.map((x) => x.host).join(', ')}>
-              <Button
-                size="sm"
-                variant="outline"
-                iconLeading={<Download className="h-3.5 w-3.5" />}
-                onClick={handleImportProjectUrls}
-              >
-                Importer depuis projets ({importableProjectUrls.length})
-              </Button>
-            </Tooltip>
-          )}
+          <Button
+            size="sm"
+            variant="outline"
+            iconLeading={<Radar className="h-3.5 w-3.5" />}
+            onClick={() => setScanModalOpen(true)}
+          >
+            Scanner DNS/SSL
+          </Button>
           <Button
             size="sm"
             variant="outline"
             loading={probingAll}
-            iconLeading={<Activity className="h-3.5 w-3.5" />}
+            iconLeading={<RefreshCw className="h-3.5 w-3.5" />}
             onClick={() => void handleProbeAll()}
           >
-            {probingAll ? 'Sonde…' : 'Tout sonder'}
+            Vérifier tout
           </Button>
           <Button
             size="sm"
             variant="primary"
             iconLeading={<Plus className="h-3.5 w-3.5" />}
-            onClick={openCreateForm}
+            onClick={openCreateModal}
           >
             Ajouter
           </Button>
         </PageHeaderActions>
       </PageHeader>
 
-      {/* Real Server-Side Domain Scanner */}
-      <Card padding="md" className="space-y-3.5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--mr-text-primary)]">
-              <Radar className="h-4 w-4 text-[var(--mr-text-secondary)]" />
-              <span>Scanner un domaine (DNS · SSL · HTTP · RDAP)</span>
-            </h2>
-            <p className="mt-0.5 text-xs text-[var(--mr-text-secondary)]">
-              Teste n’importe quel domaine public et ajoute-le en 1 clic à ton suivi.
-            </p>
-          </div>
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void runDomainScan(scanInput);
-            }}
-            className="flex w-full gap-2 sm:w-auto"
-          >
-            <div className="min-w-0 flex-1 sm:w-64">
-              <Input
-                size="sm"
-                value={scanInput}
-                onChange={(e) => setScanInput(e.target.value)}
-                placeholder="ex: mon-site.fr ou api.exemple.com"
-                inputClassName="font-mono"
-              />
-            </div>
-            <Button
-              type="submit"
-              size="sm"
-              variant="primary"
-              loading={scanningDomain}
-              disabled={scanningDomain || !scanInput.trim()}
-              iconLeading={<Radar className="h-3.5 w-3.5" />}
-            >
-              {scanningDomain ? 'Scan…' : 'Scanner'}
-            </Button>
-          </form>
-        </div>
-
-        {cachedDomainKeys.length > 0 && (
-          <>
-            <Divider />
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] text-[var(--mr-text-tertiary)]">Derniers scans :</span>
-                {cachedDomainKeys.map((dom) => (
-                  <Button
-                    key={dom}
-                    size="sm"
-                    variant={activeScanDomain === dom ? 'secondary' : 'ghost'}
-                    onClick={() => {
-                      setActiveScanDomain(dom);
-                      setScanInput(dom);
-                    }}
-                  >
-                    {dom}
-                  </Button>
-                ))}
-              </div>
-
-              {activeReport && !activeReportTracked && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  iconLeading={<BookmarkPlus className="h-3.5 w-3.5" />}
-                  onClick={handleTrackActiveScan}
-                >
-                  Suivre {activeReport.domain}
-                </Button>
-              )}
-            </div>
-          </>
-        )}
-
-        {scanError && <Callout size="sm" tone="danger" description={scanError} />}
-
-        {activeReport && (
-          <div className="grid grid-cols-1 gap-4 border-t border-[var(--mr-border-default)] pt-4 md:grid-cols-2 lg:grid-cols-4">
-            <div className="space-y-1.5 text-xs">
-              <p className="font-semibold text-[var(--mr-text-primary)]">Certificat SSL / TLS</p>
-              {activeReport.tls.error ? (
-                <Badge size="sm" tone="danger">
-                  {activeReport.tls.error}
-                </Badge>
-              ) : (
-                <>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Badge
-                      size="sm"
-                      dot
-                      tone={
-                        !activeReport.tls.valid || (activeReport.tls.daysRemaining ?? 0) <= 14
-                          ? 'danger'
-                          : (activeReport.tls.daysRemaining ?? 999) <= 30
-                            ? 'warning'
-                            : 'success'
-                      }
-                    >
-                      {activeReport.tls.valid ? 'Valide' : 'Expiré'} ·{' '}
-                      {activeReport.tls.daysRemaining ?? '—'} j
-                    </Badge>
-                  </div>
-                  <p className="text-[var(--mr-text-secondary)]">
-                    Émetteur : {activeReport.tls.issuer || '—'}
-                  </p>
-                  <p className="font-mono text-[11px] text-[var(--mr-text-tertiary)]">
-                    {activeReport.tls.protocol || 'TLS'} · Expire{' '}
-                    {activeReport.tls.validTo ? activeReport.tls.validTo.slice(0, 10) : '—'}
-                  </p>
-                </>
-              )}
-            </div>
-
-            <div className="space-y-1.5 text-xs">
-              <p className="font-semibold text-[var(--mr-text-primary)]">
-                HTTP &amp; En-têtes sécurité
-              </p>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Badge size="sm" dot tone={activeReport.http.ok ? 'success' : 'danger'}>
-                  HTTP {activeReport.http.statusCode || 'ERR'} · {activeReport.http.latencyMs} ms
-                </Badge>
-                <Badge
-                  size="sm"
-                  tone={
-                    activeReport.http.securityScore >= 4
-                      ? 'success'
-                      : activeReport.http.securityScore >= 2
-                        ? 'warning'
-                        : 'danger'
-                  }
-                >
-                  Score {activeReport.http.securityScore}/5
-                </Badge>
-              </div>
-              {activeReport.http.serverHeader && (
-                <p className="text-[11px] text-[var(--mr-text-secondary)]">
-                  Serveur : {activeReport.http.serverHeader}
-                </p>
-              )}
-              <div className="flex flex-wrap gap-1 pt-0.5">
-                {(
-                  [
-                    ['HSTS', activeReport.http.securityHeaders.hsts],
-                    ['CSP', activeReport.http.securityHeaders.csp],
-                    ['NoSniff', activeReport.http.securityHeaders.xContentTypeOptions],
-                    ['X-Frame', activeReport.http.securityHeaders.xFrameOptions],
-                  ] as const
-                ).map(([lbl, ok]) => (
-                  <Badge key={lbl} size="sm" variant="outline" tone={ok ? 'success' : 'neutral'}>
-                    {ok ? '✓' : '×'} {lbl}
-                  </Badge>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-1.5 text-xs">
-              <p className="font-semibold text-[var(--mr-text-primary)]">Enregistrements DNS</p>
-              <p className="truncate font-mono text-[11px] text-[var(--mr-text-primary)]">
-                A : {activeReport.dns.a.join(', ') || '—'}
-              </p>
-              {activeReport.dns.cname.length > 0 && (
-                <p className="truncate font-mono text-[11px] text-[var(--mr-text-secondary)]">
-                  CNAME : {activeReport.dns.cname.join(', ')}
-                </p>
-              )}
-              <p className="truncate font-mono text-[11px] text-[var(--mr-text-tertiary)]">
-                NS : {activeReport.dns.ns.slice(0, 2).join(', ') || '—'}
-              </p>
-              <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                <Badge size="sm" variant="outline" tone="neutral">
-                  {activeReport.dns.mx.length} MX
-                </Badge>
-                <Badge
-                  size="sm"
-                  variant="outline"
-                  tone={activeReport.dns.hasSpf ? 'success' : 'neutral'}
-                >
-                  {activeReport.dns.hasSpf ? '✓ SPF' : '× SPF'}
-                </Badge>
-                <Badge
-                  size="sm"
-                  variant="outline"
-                  tone={activeReport.dns.hasDmarc ? 'success' : 'neutral'}
-                >
-                  {activeReport.dns.hasDmarc ? '✓ DMARC' : '× DMARC'}
-                </Badge>
-              </div>
-            </div>
-
-            <div className="space-y-1.5 text-xs">
-              <p className="font-semibold text-[var(--mr-text-primary)]">
-                Registrar &amp; Expiration (RDAP)
-              </p>
-              {activeReport.rdap.error ? (
-                <p className="text-[var(--mr-text-secondary)]">{activeReport.rdap.error}</p>
-              ) : (
-                <>
-                  <p className="font-medium text-[var(--mr-text-primary)]">
-                    {activeReport.rdap.registrar || 'Registrar non publié'}
-                  </p>
-                  <p className="font-mono text-[11px] tabular-nums text-[var(--mr-text-secondary)]">
-                    Expire : {activeReport.rdap.expiresAt || '—'}
-                    {typeof activeReport.rdap.daysUntilExpiry === 'number'
-                      ? ` (${activeReport.rdap.daysUntilExpiry} j)`
-                      : ''}
-                  </p>
-                  <p className="text-[11px] text-[var(--mr-text-tertiary)]">
-                    Scanné {formatRelativeDate(activeReport.scannedAt)}
-                  </p>
-                </>
-              )}
-            </div>
-          </div>
-        )}
-      </Card>
-
-      {/* Port conflict alert */}
       {portConflicts.size > 0 && (
         <Callout
           size="sm"
           tone="danger"
-          title="Conflit de port local détecté"
+          title="Conflit de ports locaux détecté"
           description={Array.from(portConflicts.entries())
-            .map(([p, list]) => `Port :${p} partagé par ${list.map((s) => s.name).join(' et ')}`)
+            .map(([p, list]) => `:${p} (${list.map((s) => s.name).join(', ')})`)
             .join(' · ')}
         />
       )}
 
-      {/* Adaptive Add / Edit Form */}
-      {showForm && (
-        <Card padding="md" className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
-              {editingId ? 'Modifier le service' : 'Ajouter un domaine ou service'}
-            </h2>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                resetForm();
-                setShowForm(false);
-              }}
-            >
-              Fermer
-            </Button>
-          </div>
-
-          <form onSubmit={handleSubmitForm} className="grid grid-cols-1 gap-3 sm:grid-cols-6">
-            <div className="sm:col-span-2">
-              <Select
-                label="Type"
-                size="sm"
-                value={kind}
-                onChange={(e) => setKind(e.target.value as ServiceKind)}
-                options={(Object.keys(KIND_LABELS) as ServiceKind[]).map((k) => ({
-                  value: k,
-                  label: KIND_LABELS[k],
-                }))}
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <Input
-                label="Nom"
-                size="sm"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder={
-                  kind === 'domain'
-                    ? 'ex. mon-domaine.dev'
-                    : kind === 'api'
-                      ? 'ex. API Stripe / Backend'
-                      : kind === 'database'
-                        ? 'ex. Postgres Prod'
-                        : kind === 'docker'
-                          ? 'ex. Redis Cache'
-                          : 'ex. Mon app web'
-                }
-                required
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <Select
-                label="Projet lié (optionnel)"
-                size="sm"
-                value={projectId}
-                onChange={(e) => setProjectId(e.target.value)}
-                options={[
-                  { value: '', label: 'Aucun projet lié' },
-                  ...projects.map((p) => ({ value: p.id, label: p.name })),
-                ]}
-              />
-            </div>
-
-            <div className={showPortField ? 'sm:col-span-3' : 'sm:col-span-4'}>
-              <Input
-                label={kind === 'database' ? 'Hôte / URL de connexion (sans mot de passe)' : 'URL'}
-                size="sm"
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
-                placeholder={
-                  kind === 'local_port'
-                    ? 'http://localhost:4173'
-                    : kind === 'api'
-                      ? 'https://api.exemple.com/health'
-                      : 'https://exemple.com'
-                }
-                inputClassName="font-mono"
-              />
-            </div>
-
-            {showPortField && (
-              <div className="sm:col-span-1">
-                <Input
-                  label="Port"
-                  size="sm"
-                  type="number"
-                  min={1}
-                  max={65535}
-                  value={port}
-                  onChange={(e) => setPort(e.target.value)}
-                  placeholder="4173"
-                  inputClassName="font-mono"
-                />
-              </div>
-            )}
-
-            {showExpiryField && (
-              <div className="sm:col-span-2">
-                <Input
-                  label="Expiration domaine (optionnel)"
-                  size="sm"
-                  type="date"
-                  value={expiresAt}
-                  onChange={(e) => setExpiresAt(e.target.value)}
-                />
-              </div>
-            )}
-
-            <div className="sm:col-span-2">
-              <Input
-                label="Hébergeur / Registrar"
-                size="sm"
-                value={provider}
-                onChange={(e) => setProvider(e.target.value)}
-                placeholder="Cloudflare, OVH, Vercel, Local…"
-              />
-            </div>
-
-            {showDockerFields && (
-              <>
-                <div className="sm:col-span-2">
-                  <Input
-                    label="Image Docker"
-                    size="sm"
-                    value={dockerImage}
-                    onChange={(e) => setDockerImage(e.target.value)}
-                    placeholder="ghcr.io/owner/app:latest"
-                    inputClassName="font-mono"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <Input
-                    label="Nom du conteneur"
-                    size="sm"
-                    value={containerName}
-                    onChange={(e) => setContainerName(e.target.value)}
-                    placeholder="mon-conteneur"
-                    inputClassName="font-mono"
-                  />
-                </div>
-              </>
-            )}
-
-            <div className="sm:col-span-4">
-              <Input
-                label="Notes"
-                size="sm"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Reverse proxy, volumes, renouvellement, endpoint de santé…"
-              />
-            </div>
-
-            <div className="flex items-end sm:col-span-2">
-              <Button type="submit" size="sm" variant="primary" fullWidth>
-                {editingId ? 'Enregistrer' : 'Ajouter au suivi'}
-              </Button>
-            </div>
-          </form>
-        </Card>
+      {importableProjectUrls.length > 0 && (
+        <Callout
+          size="sm"
+          tone="info"
+          title={`${importableProjectUrls.length} URL${importableProjectUrls.length > 1 ? 's' : ''} détectée${importableProjectUrls.length > 1 ? 's' : ''} dans tes projets`}
+          description={importableProjectUrls.map((i) => i.host).join(', ')}
+          actionLabel="Suivre ces URLs"
+          onAction={handleImportProjectUrls}
+        />
       )}
 
-      {/* Kind filter segmented bar */}
-      <SegmentedControl
-        size="sm"
-        value={kindFilter}
-        onValueChange={(v) => setKindFilter(v as 'all' | ServiceKind)}
-        options={[
-          { value: 'all', label: `Tout (${services.length})` },
-          { value: 'domain', label: 'Domaines' },
-          { value: 'web_app', label: 'Apps Web' },
-          { value: 'api', label: 'APIs' },
-          { value: 'local_port', label: 'Ports' },
-          { value: 'docker', label: 'Docker' },
-          { value: 'database', label: 'Bases' },
-        ]}
-      />
+      {/* Simple filter bar */}
+      <div className="flex items-center justify-between gap-3">
+        <SegmentedControl
+          size="sm"
+          value={filterGroup}
+          onValueChange={(v) => setFilterGroup(v as FilterGroup)}
+          options={[
+            { value: 'all', label: `Tout (${services.length})` },
+            {
+              value: 'domains',
+              label: `Domaines (${services.filter((s) => s.kind === 'domain').length})`,
+            },
+            {
+              value: 'apps',
+              label: `Apps & API (${services.filter((s) => s.kind === 'web_app' || s.kind === 'api').length})`,
+            },
+            {
+              value: 'infra',
+              label: `Ports & Docker (${services.filter((s) => s.kind === 'local_port' || s.kind === 'docker' || s.kind === 'database').length})`,
+            },
+          ]}
+        />
+      </div>
 
-      {/* Services & Uptime table */}
+      {/* Airy Services Table */}
       <Card padding="none" className="overflow-hidden">
         {filtered.length === 0 ? (
-          <div className="p-6">
+          <div className="p-10">
             <EmptyState
-              icon={<Server className="h-6 w-6 text-[var(--mr-text-tertiary)]" />}
-              title="Aucun service dans cette catégorie"
-              description="Ajoute un domaine, une API, un port local, un conteneur Docker ou une base de données à surveiller."
+              icon={<Globe className="h-6 w-6 text-[var(--mr-text-tertiary)]" />}
+              title="Aucun service suivi"
+              description="Ajoute un domaine, une URL de production ou un port local pour surveiller disponibilité, SSL et conflits."
               action={
-                <Button size="sm" variant="outline" onClick={openCreateForm}>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  iconLeading={<Plus className="h-3.5 w-3.5" />}
+                  onClick={openCreateModal}
+                >
                   Ajouter un service
                 </Button>
               }
@@ -833,206 +499,166 @@ export function ServicesView({
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)] text-[var(--mr-text-secondary)]">
+              <thead className="border-b border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)]/45 text-[var(--mr-text-secondary)]">
                 <tr>
-                  <th className="px-4 py-2.5 font-medium">Service</th>
-                  <th className="px-4 py-2.5 font-medium">Cible / Docker</th>
-                  <th className="px-4 py-2.5 font-medium">Port</th>
-                  <th className="px-4 py-2.5 font-medium">Uptime &amp; Latence</th>
-                  <th className="px-4 py-2.5 font-medium">SSL &amp; Domaine</th>
-                  <th className="px-4 py-2.5 text-right font-medium">Actions</th>
+                  <th className="px-5 py-3 font-medium">Service</th>
+                  <th className="px-4 py-3 font-medium">Disponibilité</th>
+                  <th className="px-4 py-3 font-medium">SSL / Expiration / Port</th>
+                  <th className="px-5 py-3 text-right font-medium">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--mr-border-subtle)]">
                 {filtered.map((svc) => {
-                  const safeHref = safeExternalUrl(svc.url);
-                  const publicHost = extractHost(svc.url);
-                  const conflict = svc.port ? portConflicts.has(svc.port) : false;
-                  const expDays = daysUntil(svc.expiresAt);
+                  const host = extractHost(svc.url);
+                  const safeUrl = safeExternalUrl(svc.url);
                   const sslDays = daysUntil(svc.sslExpiresAt);
-                  const probing = probingIds.has(svc.id);
-                  const history = svc.uptimeHistory ?? [];
-                  const okCount = history.filter((h) => h.ok).length;
-                  const uptimePct =
-                    history.length > 0 ? Math.round((okCount / history.length) * 100) : null;
-                  const avgMs =
-                    history.length > 0
-                      ? Math.round(
-                          history.reduce((acc, h) => acc + h.latencyMs, 0) / history.length
-                        )
-                      : null;
-                  const latencySeries = history.slice(-20).map((h) => h.latencyMs);
+                  const expDays = daysUntil(svc.expiresAt);
+                  const hasPortConflict = Boolean(svc.port && portConflicts.has(svc.port));
+                  const latencies = (svc.uptimeHistory ?? [])
+                    .filter((s) => s.ok && s.latencyMs > 0)
+                    .map((s) => s.latencyMs);
+                  const projName = svc.projectId ? projectMap.get(svc.projectId) : undefined;
+                  const metaLine = [
+                    KIND_LABELS[svc.kind],
+                    projName,
+                    svc.provider || svc.registrar,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
 
                   return (
                     <tr
                       key={svc.id}
-                      className="transition-colors hover:bg-[var(--mr-bg-sunken)]/60"
+                      className="transition-colors hover:bg-[var(--mr-bg-sunken)]/45"
                     >
-                      <td className="px-4 py-3">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-medium text-[var(--mr-text-primary)]">
+                      <td className="px-5 py-3.5">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-medium text-[var(--mr-text-primary)]">
                             {svc.name}
                           </span>
-                          <Badge size="sm" tone={KIND_TONES[svc.kind]}>
-                            {KIND_LABELS[svc.kind]}
-                          </Badge>
+                          {safeUrl && (
+                            <a
+                              href={safeUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-[var(--mr-text-tertiary)] hover:text-[var(--mr-text-primary)]"
+                              aria-label={`Ouvrir ${svc.name}`}
+                            >
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )}
                         </div>
-                        <p className="mt-1 text-[11px] text-[var(--mr-text-secondary)]">
-                          {svc.projectId && projectMap.get(svc.projectId)
-                            ? projectMap.get(svc.projectId)
-                            : 'Indépendant'}
-                          {svc.registrar || svc.provider
-                            ? ` · ${svc.registrar || svc.provider}`
-                            : ''}
+                        <p className="mt-0.5 truncate text-[11px] text-[var(--mr-text-tertiary)]">
+                          {metaLine}
+                          {svc.url ? ` · ${svc.url.replace(/^https?:\/\//, '')}` : ''}
                         </p>
                       </td>
-                      <td className="px-4 py-3">
-                        {safeHref ? (
-                          <a
-                            href={safeHref}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 font-mono text-[var(--mr-text-primary)] underline-offset-2 hover:underline"
-                          >
-                            <Globe className="h-3 w-3 shrink-0 text-[var(--mr-text-tertiary)]" />
-                            <span className="max-w-[200px] truncate">{svc.url}</span>
-                            <ExternalLink className="h-2.5 w-2.5 shrink-0" />
-                          </a>
-                        ) : (
-                          <span className="text-[var(--mr-text-tertiary)]">—</span>
-                        )}
-                        {svc.dockerImage && (
-                          <p className="mt-0.5 font-mono text-[11px] text-[var(--mr-text-secondary)]">
-                            {svc.dockerImage}
-                          </p>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 font-mono tabular-nums">
-                        {svc.port ? (
-                          conflict ? (
-                            <Badge size="sm" tone="danger">
-                              :{svc.port} · Conflit
-                            </Badge>
-                          ) : (
-                            <Badge size="sm" variant="outline" tone="neutral">
-                              :{svc.port}
-                            </Badge>
-                          )
-                        ) : (
-                          <span className="text-[var(--mr-text-tertiary)]">—</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3">
-                        {!publicHost ? (
-                          <Badge size="sm" variant="outline" tone="neutral">
-                            Local
+
+                      <td className="px-4 py-3.5">
+                        {svc.lastProbeStatus === 'unreachable' ? (
+                          <Badge size="sm" variant="subtle" tone="danger">
+                            Hors ligne{svc.lastProbeCode ? ` (${svc.lastProbeCode})` : ''}
                           </Badge>
-                        ) : history.length === 0 ? (
-                          <Badge size="sm" tone="neutral">
-                            Non sondé
-                          </Badge>
-                        ) : (
-                          <div className="space-y-1.5">
-                            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] tabular-nums">
-                              <StatusDot
-                                size="sm"
-                                tone={svc.lastProbeStatus === 'reachable' ? 'success' : 'danger'}
-                                label={
-                                  svc.lastProbeStatus === 'reachable' ? 'En ligne' : 'Injoignable'
-                                }
-                              />
-                              <Badge
-                                size="sm"
-                                tone={svc.lastProbeStatus === 'reachable' ? 'success' : 'danger'}
-                              >
-                                {svc.lastProbeCode ? `HTTP ${svc.lastProbeCode}` : 'ERR'}
-                              </Badge>
-                              <span className="text-[var(--mr-text-primary)]">{uptimePct}%</span>
-                              <span className="text-[var(--mr-text-tertiary)]">·</span>
-                              <span className="text-[var(--mr-text-secondary)]">{avgMs} ms</span>
-                            </div>
-                            {latencySeries.length >= 2 && (
-                              <Sparkline
-                                data={latencySeries}
-                                variant="area"
-                                size="sm"
-                                tone={svc.lastProbeStatus === 'reachable' ? 'success' : 'danger'}
-                                label={`Latence ${svc.name}`}
-                              />
+                        ) : svc.lastProbeStatus === 'reachable' ? (
+                          <div className="flex items-center gap-2.5">
+                            <StatusDot size="sm" tone="success" label="En ligne" />
+                            <span className="font-mono tabular-nums text-[var(--mr-text-primary)]">
+                              {svc.lastProbeCode ?? 200}
+                              {typeof svc.lastProbeMs === 'number' ? ` · ${svc.lastProbeMs} ms` : ''}
+                            </span>
+                            {latencies.length >= 2 && (
+                              <div className="hidden w-16 sm:block">
+                                <Sparkline data={latencies} className="h-4 w-16" />
+                              </div>
                             )}
                           </div>
+                        ) : (
+                          <span className="text-[var(--mr-text-tertiary)]">
+                            {host ? 'Non vérifié' : 'Local'}
+                          </span>
                         )}
                       </td>
-                      <td className="px-4 py-3 font-mono text-[11px] tabular-nums">
-                        <div className="flex flex-col items-start gap-1">
-                          {sslDays !== null ? (
-                            <Badge
-                              size="sm"
-                              tone={sslDays <= 14 ? 'danger' : sslDays <= 30 ? 'warning' : 'success'}
-                              iconLeading={<ShieldCheck className="h-3 w-3" />}
-                            >
-                              SSL · {sslDays} j
-                            </Badge>
-                          ) : null}
-                          {expDays !== null ? (
-                            <Badge
-                              size="sm"
-                              tone={
-                                expDays <= 14 ? 'danger' : expDays <= 30 ? 'warning' : 'neutral'
-                              }
-                            >
-                              Domaine · {expDays < 0 ? 'Expiré' : `${expDays} j`}
-                            </Badge>
-                          ) : sslDays === null ? (
+
+                      <td className="px-4 py-3.5">
+                        <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
+                          {svc.port &&
+                            (hasPortConflict ? (
+                              <Badge size="sm" variant="subtle" tone="danger">
+                                Conflit :{svc.port}
+                              </Badge>
+                            ) : (
+                              <span className="text-[var(--mr-text-secondary)]">:{svc.port}</span>
+                            ))}
+                          {sslDays !== null &&
+                            (sslDays <= 15 ? (
+                              <Badge size="sm" variant="subtle" tone="warning">
+                                SSL {sslDays} j
+                              </Badge>
+                            ) : (
+                              <span className="text-[var(--mr-text-secondary)]">
+                                SSL {sslDays} j
+                              </span>
+                            ))}
+                          {expDays !== null &&
+                            (expDays <= 30 ? (
+                              <Badge size="sm" variant="subtle" tone="warning">
+                                Expire {expDays} j
+                              </Badge>
+                            ) : (
+                              <span className="text-[var(--mr-text-tertiary)]">
+                                Exp. {expDays} j
+                              </span>
+                            ))}
+                          {!svc.port && sslDays === null && expDays === null && (
                             <span className="text-[var(--mr-text-tertiary)]">—</span>
-                          ) : null}
+                          )}
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="inline-flex items-center gap-1">
-                          {publicHost && (
+
+                      <td className="px-5 py-3.5">
+                        <div className="flex items-center justify-end gap-1">
+                          {host && (
                             <>
-                              <Tooltip content="Scanner DNS, SSL, HTTP et RDAP">
+                              <Tooltip content="Tester la disponibilité HTTP">
                                 <IconButton
+                                  label="Tester HTTP"
                                   size="sm"
                                   variant="ghost"
-                                  disabled={scanningDomain}
-                                  onClick={() => void runDomainScan(publicHost, svc)}
-                                  label={`Scanner ${svc.name}`}
+                                  loading={probingIds.has(svc.id)}
+                                  onClick={() => void probeOne(svc)}
+                                >
+                                  <Activity className="h-3.5 w-3.5" />
+                                </IconButton>
+                              </Tooltip>
+                              <Tooltip content="Inspecter DNS, SSL et RDAP">
+                                <IconButton
+                                  label="Scanner DNS et SSL"
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => void runDomainScan(host, svc)}
                                 >
                                   <Radar className="h-3.5 w-3.5" />
                                 </IconButton>
                               </Tooltip>
-                              <Tooltip content="Sonder l’uptime côté serveur">
-                                <IconButton
-                                  size="sm"
-                                  variant="ghost"
-                                  loading={probing}
-                                  onClick={() => void probeOne(svc)}
-                                  label={`Sonder ${svc.name}`}
-                                >
-                                  <RefreshCw className="h-3.5 w-3.5" />
-                                </IconButton>
-                              </Tooltip>
                             </>
                           )}
-                          <Tooltip content="Modifier ce service">
+                          <Tooltip content="Modifier">
                             <IconButton
+                              label="Modifier le service"
                               size="sm"
                               variant="ghost"
-                              onClick={() => openEditForm(svc)}
-                              label={`Modifier ${svc.name}`}
+                              onClick={() => openEditModal(svc)}
                             >
                               <Pencil className="h-3.5 w-3.5" />
                             </IconButton>
                           </Tooltip>
-                          <Tooltip content="Supprimer ce service">
+                          <Tooltip content="Supprimer">
                             <IconButton
+                              label="Supprimer le service"
                               size="sm"
                               variant="ghost"
                               tone="danger"
                               onClick={() => onDeleteService(svc.id)}
-                              label={`Supprimer ${svc.name}`}
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </IconButton>
@@ -1047,6 +673,191 @@ export function ServicesView({
           </div>
         )}
       </Card>
+
+      {/* Add / Edit Service Modal */}
+      <Modal
+        open={formModalOpen}
+        onOpenChange={(next) => {
+          if (!next) {
+            setFormModalOpen(false);
+            resetForm();
+          }
+        }}
+        onClose={() => {
+          setFormModalOpen(false);
+          resetForm();
+        }}
+        title={editingId ? 'Modifier le service' : 'Ajouter un service ou domaine'}
+        description="Surveille une URL, un nom de domaine, un conteneur Docker ou un port local."
+      >
+        <form onSubmit={handleSubmitForm} className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Input
+              label="Nom"
+              size="sm"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Ex. ui.monority.dev"
+            />
+            <Select
+              label="Type"
+              size="sm"
+              value={kind}
+              onChange={(e) => setKind(e.target.value as ServiceKind)}
+              options={(Object.keys(KIND_LABELS) as ServiceKind[]).map((k) => ({
+                value: k,
+                label: KIND_LABELS[k],
+              }))}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Input
+              label="URL (optionnel)"
+              size="sm"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder="https://monority.dev"
+            />
+            {kind === 'domain' ? (
+              <Input
+                label="Expiration du domaine"
+                size="sm"
+                type="date"
+                value={expiresAt}
+                onChange={(e) => setExpiresAt(e.target.value)}
+              />
+            ) : (
+              <Input
+                label="Port local (optionnel)"
+                size="sm"
+                type="number"
+                value={port}
+                onChange={(e) => setPort(e.target.value)}
+                placeholder="3000"
+              />
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Select
+              label="Projet lié"
+              size="sm"
+              value={projectId}
+              onChange={(e) => setProjectId(e.target.value)}
+              options={[
+                { value: '', label: 'Aucun projet' },
+                ...projects.map((p) => ({ value: p.id, label: p.name })),
+              ]}
+            />
+            <Input
+              label="Hébergeur / Registrar"
+              size="sm"
+              value={provider}
+              onChange={(e) => setProvider(e.target.value)}
+              placeholder="Cloudflare, Vercel, OVH…"
+            />
+          </div>
+
+          {kind === 'docker' && (
+            <Input
+              label="Image Docker"
+              size="sm"
+              value={dockerImage}
+              onChange={(e) => setDockerImage(e.target.value)}
+              placeholder="postgres:16-alpine"
+            />
+          )}
+
+          <Input
+            label="Notes (optionnel)"
+            size="sm"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Détails de renouvellement ou configuration…"
+          />
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setFormModalOpen(false);
+                resetForm();
+              }}
+            >
+              Annuler
+            </Button>
+            <Button type="submit" size="sm" variant="primary">
+              {editingId ? 'Mettre à jour' : 'Ajouter'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Domain DNS / SSL / RDAP Scanner Modal */}
+      <Modal
+        open={scanModalOpen}
+        onOpenChange={(next) => {
+          if (!next) setScanModalOpen(false);
+        }}
+        onClose={() => setScanModalOpen(false)}
+        title="Inspecteur DNS, SSL &amp; RDAP"
+        description="Vérifie en direct les enregistrements DNS, la validité du certificat TLS, les en-têtes HTTP et la date d’expiration."
+      >
+        <div className="space-y-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void runDomainScan(scanInput);
+            }}
+            className="flex gap-2"
+          >
+            <div className="flex-1">
+              <Input
+                size="sm"
+                value={scanInput}
+                onChange={(e) => setScanInput(e.target.value)}
+                placeholder="monority.dev ou https://ui.monority.dev"
+              />
+            </div>
+            <Button
+              type="submit"
+              size="sm"
+              variant="primary"
+              loading={scanningDomain}
+              iconLeading={<Radar className="h-3.5 w-3.5" />}
+            >
+              Scanner
+            </Button>
+          </form>
+
+          {scanError && <Callout size="sm" tone="danger" description={scanError} />}
+
+          {activeReport && (
+            <div className="space-y-3 border-t border-[var(--mr-border-subtle)] pt-4">
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-mono text-sm font-semibold text-[var(--mr-text-primary)]">
+                  {activeReport.domain}
+                </p>
+                {!activeReportTracked && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    iconLeading={<BookmarkPlus className="h-3.5 w-3.5" />}
+                    onClick={handleTrackActiveScan}
+                  >
+                    Suivre ce domaine
+                  </Button>
+                )}
+              </div>
+              <DataList items={scanReportItems} />
+            </div>
+          )}
+        </div>
+      </Modal>
     </div>
   );
 }
