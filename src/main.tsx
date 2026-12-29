@@ -4,7 +4,13 @@ import App from './App.tsx';
 import './index.css';
 
 createRoot(document.getElementById('root')!).render(
-  <ThemeProvider defaultTheme="dark" defaultDepth="flat" defaultBorder="default">
+  <ThemeProvider
+    defaultTheme="dark"
+    defaultFont="jakarta"
+    defaultDepth="flat"
+    defaultBorder="subtle"
+    defaultDensity="compact"
+  >
     <App />
   </ThemeProvider>
 );

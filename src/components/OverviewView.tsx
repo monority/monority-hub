@@ -265,8 +265,8 @@ export function OverviewView({
     .slice(0, 5);
 
   return (
-    <div className="space-y-8">
-      <PageHeader>
+    <div className="space-y-5">
+      <PageHeader size="sm">
         <PageHeaderMain>
           <PageHeaderTitle>Accueil</PageHeaderTitle>
           <PageHeaderDescription>
@@ -378,11 +378,11 @@ export function OverviewView({
         </button>
       </MetricGrid>
 
-      {/* Main 2-column airy layout */}
-      <div className="grid grid-cols-1 gap-8 xl:grid-cols-12">
+      {/* Main 2-column layout */}
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
         {/* Left: Action queue */}
         <section className="xl:col-span-8">
-          <div className="mb-3 flex items-baseline justify-between">
+          <div className="mb-2.5 flex items-baseline justify-between">
             <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
               À traiter aujourd’hui
             </h2>
@@ -397,7 +397,7 @@ export function OverviewView({
 
           <Card padding="none" className="overflow-hidden">
             {actionQueue.length === 0 ? (
-              <div className="p-10">
+              <div className="p-8">
                 <EmptyState
                   icon={<CheckCircle2 className="h-6 w-6 text-emerald-600 dark:text-emerald-400" />}
                   title="Tout est au vert"
@@ -416,7 +416,7 @@ export function OverviewView({
                   return (
                     <div
                       key={item.id}
-                      className="flex flex-col gap-3 px-5 py-4 transition-colors hover:bg-[var(--mr-bg-sunken)]/45 sm:flex-row sm:items-center sm:justify-between"
+                      className="flex flex-col gap-2.5 px-4 py-3 transition-colors hover:bg-[var(--mr-bg-sunken)]/45 sm:flex-row sm:items-center sm:justify-between"
                     >
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">

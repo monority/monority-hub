@@ -1,6 +1,7 @@
-@layer theme, base, mr, components, utilities;
 @import "tailwindcss";
-@import "@monority/ui/styles.css";
+@import "@monority/ui/tailwind.css";
+@import "@monority/ui/tailwind-theme.css";
+@import "@monority/ui/fonts/jakarta.css";
 
 @custom-variant dark (
   &:where(
@@ -22,12 +23,12 @@
 );
 
 @theme {
-  --font-display: "Bricolage Grotesque", var(--mr-font-family-display), ui-sans-serif, system-ui, sans-serif;
-  --font-sans: var(--mr-font-family-sans), "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--mr-font-family-mono), "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-display: var(--mr-font-display);
+  --font-sans: var(--mr-font-sans);
+  --font-mono: var(--mr-font-mono);
 }
 
-/* Flat matte surfaces (complementing @monority/ui 1.2.4 native flat depth) */
+/* Flat matte surfaces — zero glossy sheen on cards/controls */
 :root,
 [data-theme],
 [data-depth] {
@@ -38,10 +39,23 @@
 }
 
 @layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    overscroll-behavior: none;
+  }
+
   html {
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+  }
+
+  body {
+    background-color: var(--mr-bg-canvas);
+    color: var(--mr-text-primary);
+    font-family: var(--mr-font-sans);
   }
 
   h1,
@@ -49,28 +63,53 @@
     text-wrap: balance;
   }
 
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: var(--mr-border-default) transparent;
+  /*
+   * Refined WebKit scrollbars (Chromium / Edge / Tauri WebView2 / Safari).
+   * IMPORTANT: Do NOT set `scrollbar-width` or `scrollbar-color` alongside
+   * `::-webkit-scrollbar`, otherwise Chromium 121+ disables all custom
+   * `::-webkit-scrollbar` styling and falls back to angular OS scrollbars.
+   */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
   }
 
-  *::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
-
-  *::-webkit-scrollbar-track {
+  ::-webkit-scrollbar-track {
     background: transparent;
   }
 
-  *::-webkit-scrollbar-thumb {
-    background-color: var(--mr-border-default);
+  ::-webkit-scrollbar-thumb {
+    background-color: color-mix(in oklch, var(--mr-text-tertiary) 24%, transparent);
     border-radius: 999px;
-    border: 2px solid transparent;
-    background-clip: content-box;
+    transition: background-color 150ms ease;
   }
 
-  *::-webkit-scrollbar-thumb:hover {
-    background-color: var(--mr-text-tertiary);
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in oklch, var(--mr-text-tertiary) 52%, transparent);
   }
+
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  /* Firefox fallback only (where ::-webkit-scrollbar is unsupported) */
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in oklch, var(--mr-text-tertiary) 35%, transparent) transparent;
+    }
+  }
+}
+
+/* Keep @monority/ui ScrollArea aligned with our custom scrollbar on Chromium */
+@supports selector(::-webkit-scrollbar) {
+  .mr-scroll-area:not([data-hide-scrollbar="true"]) {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+}
+
+/* Tighter top spacing for compact workspace page headers */
+.mr-page-header[data-size="sm"] {
+  padding-block: 0 var(--mr-space-3);
 }

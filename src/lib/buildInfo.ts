@@ -1,1 +1,1 @@
-export const HUB_BUILD_LABEL = 'v3.1 · #08';
+export const HUB_BUILD_LABEL = 'v3.2 · #09';

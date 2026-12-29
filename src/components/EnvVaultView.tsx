@@ -261,8 +261,8 @@ export function EnvVaultView({
   };
 
   return (
-    <div className="space-y-6">
-      <PageHeader>
+    <div className="space-y-5">
+      <PageHeader size="sm">
         <PageHeaderMain>
           <PageHeaderTitle>Coffre .env</PageHeaderTitle>
           <PageHeaderDescription>

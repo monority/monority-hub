@@ -124,8 +124,8 @@ export function TerminalDrawer({
   return (
     <section
       aria-label="Terminal et journal d’activité"
-      className={`sticky bottom-0 z-40 flex flex-col border-t border-[var(--mr-border-default)] bg-[var(--mr-bg-surface)] shadow-[0_-4px_20px_rgba(0,0,0,0.08)] transition-[height] duration-150 ${
-        expanded ? 'h-[440px]' : 'h-[280px]'
+      className={`flex shrink-0 flex-col border-t border-[var(--mr-border-default)] bg-[var(--mr-bg-surface)] transition-[height] duration-150 ${
+        expanded ? 'h-[400px]' : 'h-[248px]'
       }`}
     >
       {/* Top Toolbar */}
@@ -314,7 +314,7 @@ export function TerminalDrawer({
       {/* Live Output Viewport */}
       <div
         ref={scrollRef}
-        className="flex-1 overflow-y-auto bg-[var(--mr-bg-canvas)] px-4 py-3 font-mono text-xs"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[var(--mr-bg-canvas)] px-4 py-3 font-mono text-xs"
       >
         {filteredEntries.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-1 text-center text-[var(--mr-text-tertiary)]">

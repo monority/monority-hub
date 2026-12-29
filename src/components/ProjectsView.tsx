@@ -513,7 +513,7 @@ export function ProjectsView({
         </div>
 
         {/* Clean Project Header */}
-        <PageHeader>
+        <PageHeader size="sm">
           <PageHeaderMain>
             <div className="flex flex-wrap items-center gap-2.5">
               <PageHeaderTitle>{openProject.name}</PageHeaderTitle>
@@ -1551,8 +1551,8 @@ export function ProjectsView({
   // PROJECTS LIST VIEW (AIRY TABLE + MODAL CREATION)
   // =========================================================================
   return (
-    <div className="space-y-6">
-      <PageHeader>
+    <div className="space-y-5">
+      <PageHeader size="sm">
         <PageHeaderMain>
           <PageHeaderTitle>Projets</PageHeaderTitle>
           <PageHeaderDescription>
