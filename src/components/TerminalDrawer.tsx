@@ -103,7 +103,9 @@ export function TerminalDrawer({
   const fullLogText = useMemo(() => {
     return filteredEntries
       .map((e) => {
-        const header = `[${formatTime(e.timestamp)}] [${LEVEL_STYLES[e.level].label}] [${SOURCE_LABELS[e.source]}]${e.projectName ? ` [${e.projectName}]` : ''} ${e.title}`;
+        const lvl = LEVEL_STYLES[e.level] ?? LEVEL_STYLES.info;
+        const src = SOURCE_LABELS[e.source] ?? 'Système';
+        const header = `[${formatTime(e.timestamp)}] [${lvl.label}] [${src}]${e.projectName ? ` [${e.projectName}]` : ''} ${e.title}`;
         const cmd = e.command ? `\n$ ${e.command}` : '';
         const out = e.output ? `\n${e.output}` : '';
         return `${header}${cmd}${out}`;
@@ -328,7 +330,8 @@ export function TerminalDrawer({
         ) : (
           <div className="space-y-2.5">
             {filteredEntries.map((entry) => {
-              const lvl = LEVEL_STYLES[entry.level];
+              const lvl = LEVEL_STYLES[entry.level] ?? LEVEL_STYLES.info;
+              const srcLabel = SOURCE_LABELS[entry.source] ?? 'Système';
               return (
                 <div
                   key={entry.id}
@@ -343,7 +346,7 @@ export function TerminalDrawer({
                         {lvl.label}
                       </span>
                       <span className="text-[11px] text-[var(--mr-text-tertiary)]">
-                        {SOURCE_LABELS[entry.source]}
+                        {srcLabel}
                         {entry.projectName ? ` · ${entry.projectName}` : ''}
                       </span>
                       <span className="font-sans text-xs font-medium text-[var(--mr-text-primary)]">

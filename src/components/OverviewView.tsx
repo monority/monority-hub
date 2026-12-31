@@ -260,7 +260,9 @@ export function OverviewView({
       if (Boolean(a.project.pinned) !== Boolean(b.project.pinned)) {
         return a.project.pinned ? -1 : 1;
       }
-      return (b.project.lastSyncedAt ?? '').localeCompare(a.project.lastSyncedAt ?? '');
+      return String(b.project.lastSyncedAt ?? '').localeCompare(
+        String(a.project.lastSyncedAt ?? '')
+      );
     })
     .slice(0, 5);
 

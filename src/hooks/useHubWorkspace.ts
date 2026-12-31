@@ -308,13 +308,11 @@ export function useHubWorkspace() {
   };
 
   const handleDeleteProject = (id: string) => {
-    setProjects((prev) => {
-      const next = prev.filter((p) => p.id !== id);
-      if (selectedProjectId === id) {
-        setSelectedProjectId(next[0]?.id ?? null);
-      }
-      return next;
-    });
+    const remaining = projects.filter((p) => p.id !== id);
+    setProjects(remaining);
+    if (selectedProjectId === id) {
+      setSelectedProjectId(remaining[0]?.id ?? null);
+    }
     setEnvVars((prev) => prev.filter((e) => e.projectId !== id));
     setFeedback({ tone: 'neutral', message: 'Projet retiré du hub.' });
   };

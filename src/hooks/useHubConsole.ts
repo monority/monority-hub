@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   fetchLocalGitStatusServer,
   openLocalToolServer,
@@ -48,10 +48,15 @@ function toGitSnapshot(status: LocalGitStatusResponse): LocalGitSnapshot {
 export function useHubConsole() {
   const [entries, setEntries] = useState<ConsoleEntry[]>([]);
   const [open, setOpen] = useState(false);
+  const openRef = useRef(false);
   const [activeProjectId, setActiveProjectId] = useState<string>('');
   const [sourceFilter, setSourceFilter] = useState<'all' | ConsoleSource>('all');
   const [runningCount, setRunningCount] = useState(0);
   const [unreadCount, setUnreadCount] = useState(0);
+
+  useEffect(() => {
+    openRef.current = open;
+  }, [open]);
 
   const appendLog = useCallback((input: LogInput) => {
     const entry: ConsoleEntry = {
@@ -65,31 +70,36 @@ export function useHubConsole() {
         ? next.slice(next.length - MAX_CONSOLE_ENTRIES)
         : next;
     });
-    setOpen((isOpen) => {
-      if (!isOpen) {
-        setUnreadCount((c) => c + 1);
-      }
-      return isOpen;
-    });
+    if (!openRef.current) {
+      setUnreadCount((c) => c + 1);
+    }
     return entry;
   }, []);
 
-  const openDrawer = useCallback((projectId?: string) => {
+  const openDrawer = useCallback((projectId?: string, preferredSource?: 'all' | ConsoleSource) => {
     if (projectId) setActiveProjectId(projectId);
+    if (preferredSource) {
+      setSourceFilter((prev) => {
+        if (preferredSource === 'all') return 'all';
+        if (prev !== 'all' && prev !== preferredSource) return preferredSource;
+        return prev;
+      });
+    }
+    openRef.current = true;
     setOpen(true);
     setUnreadCount(0);
   }, []);
 
   const closeDrawer = useCallback(() => {
+    openRef.current = false;
     setOpen(false);
   }, []);
 
   const toggleDrawer = useCallback(() => {
-    setOpen((prev) => {
-      const next = !prev;
-      if (next) setUnreadCount(0);
-      return next;
-    });
+    const next = !openRef.current;
+    openRef.current = next;
+    setOpen(next);
+    if (next) setUnreadCount(0);
   }, []);
 
   const clearLogs = useCallback(() => {

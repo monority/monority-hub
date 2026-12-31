@@ -647,18 +647,20 @@ export function computeProjectHealth(
     });
   }
 
-  if (project.syncError) {
-    reasons.push(project.syncError);
+  if (typeof project.syncError === 'string' && project.syncError.trim().length > 0) {
+    const errText = project.syncError.trim();
+    const lowerErr = errText.toLowerCase();
+    reasons.push(errText);
     const needsAuth =
-      project.syncError.toLowerCase().includes('token') ||
-      project.syncError.toLowerCase().includes('privé') ||
-      project.syncError.toLowerCase().includes('401') ||
-      project.syncError.toLowerCase().includes('403');
+      lowerErr.includes('token') ||
+      lowerErr.includes('privé') ||
+      lowerErr.includes('401') ||
+      lowerErr.includes('403');
     issues.push({
       kind: 'sync_error',
       severity: 'warning',
       title: 'Synchronisation GitHub en échec',
-      detail: project.syncError,
+      detail: errText,
       actionLabel: needsAuth ? 'Connexion GitHub' : 'Réessayer sync',
       target: needsAuth ? 'github-auth' : 'sync',
     });
@@ -728,15 +730,15 @@ export function compareProjectLocalVsGitHub(
   envVars: EnvVarEntry[]
 ): PcGitHubComparison {
   const localVersion =
-    project.installedVersion && project.installedVersion !== '—'
+    typeof project.installedVersion === 'string' && project.installedVersion.trim() && project.installedVersion.trim() !== '—'
       ? project.installedVersion.trim()
       : null;
   const githubVersion =
-    project.latestVersion && project.latestVersion !== '—'
+    typeof project.latestVersion === 'string' && project.latestVersion.trim() && project.latestVersion.trim() !== '—'
       ? project.latestVersion.trim()
       : null;
   const hasLocalData = Boolean(localVersion || project.localPath || project.localScannedAt);
-  const hasGitHubRepo = Boolean(project.repo && project.repo.trim().length > 0);
+  const hasGitHubRepo = Boolean(typeof project.repo === 'string' && project.repo.trim().length > 0);
   const localEnvCount = envVars.filter((e) => e.projectId === project.id).length;
   const localDepsCount = project.localDepsCount ?? project.dependencies?.length ?? 0;
 

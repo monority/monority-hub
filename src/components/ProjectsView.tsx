@@ -1,8 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
-  ArrowRight,
-  CheckCircle2,
   ChevronDown,
   Code2,
   ExternalLink,
@@ -15,12 +13,14 @@ import {
   Github,
   KeyRound,
   Link2,
+  ListChecks,
   Lock,
   Merge,
   Pin,
   Plus,
   RefreshCw,
   ShieldAlert,
+  Tag,
   Terminal,
   Trash2,
 } from 'lucide-react';
@@ -46,6 +46,7 @@ import {
 import { SearchField } from '@monority/ui/search-field';
 import { SegmentedControl } from '@monority/ui/segmented-control';
 import { Select } from '@monority/ui/select';
+import { StatusDot } from '@monority/ui/status-dot';
 import { Tabs } from '@monority/ui/tabs';
 import { Textarea } from '@monority/ui/textarea';
 import { Tooltip } from '@monority/ui/tooltip';
@@ -68,6 +69,7 @@ import type {
   RepoEntry,
 } from '../types';
 import { MarkdownView } from './MarkdownView';
+import { ProjectAddModal } from './ProjectAddModal';
 
 interface ProjectsViewProps {
   projects: RepoEntry[];
@@ -127,14 +129,7 @@ interface ProjectsViewProps {
 
 type ListFilter = 'all' | 'attention' | 'drift' | 'cve';
 type DepFilter = 'all' | 'outdated' | 'cve';
-
-const CATEGORY_OPTIONS: Array<{ value: ItemCategory; label: string }> = [
-  { value: 'app', label: 'Application' },
-  { value: 'site', label: 'Site web' },
-  { value: 'library', label: 'Librairie' },
-  { value: 'tool', label: 'Outil / CLI' },
-  { value: 'mod', label: 'Mod' },
-];
+type DocKind = 'readme' | 'releases' | 'license';
 
 const SCOPE_OPTIONS: Array<{ value: EnvScope; label: string }> = [
   { value: 'local', label: 'local' },
@@ -188,26 +183,15 @@ export function ProjectsView({
   onOpenConsole,
   consoleRunning = false,
 }: ProjectsViewProps) {
-  // List state
+  // List pane state
   const [search, setSearch] = useState('');
   const [listFilter, setListFilter] = useState<ListFilter>('all');
+  const [batchMode, setBatchMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [addModalOpen, setAddModalOpen] = useState(false);
-  const [addMode, setAddMode] = useState<'github' | 'manual'>('github');
+  const [mobileShowDetail, setMobileShowDetail] = useState(Boolean(openProjectId));
 
-  // Add GitHub repo form
-  const [repoInput, setRepoInput] = useState('');
-  const [repoCategory, setRepoCategory] = useState<ItemCategory>('app');
-
-  // Add manual project form
-  const [manualName, setManualName] = useState('');
-  const [manualCategory, setManualCategory] = useState<ItemCategory>('app');
-  const [manualSummary, setManualSummary] = useState('');
-  const [manualLocalPath, setManualLocalPath] = useState('');
-  const [manualVersion, setManualVersion] = useState('');
-  const [manualHomepage, setManualHomepage] = useState('');
-
-  // Project Detail state
+  // Detail form state
   const [editSummary, setEditSummary] = useState('');
   const [editHomepage, setEditHomepage] = useState('');
   const [editNpmPackage, setEditNpmPackage] = useState('');
@@ -231,38 +215,23 @@ export function ProjectsView({
   const [newEnvRequired, setNewEnvRequired] = useState(true);
   const [newEnvNote, setNewEnvNote] = useState('');
 
-  // Docs tab state
-  const [docKind, setDocKind] = useState<'readme' | 'license'>('readme');
+  // Docs & Releases tab state
+  const [docKind, setDocKind] = useState<DocKind>('readme');
   const [docEditing, setDocEditing] = useState(false);
 
-  const openProject = useMemo(
-    () => (openProjectId ? projects.find((p) => p.id === openProjectId) ?? null : null),
-    [projects, openProjectId]
-  );
-
-  // Sync detail edit fields when switching open project
-  useEffect(() => {
-    if (!openProject) return;
-    setEditSummary(openProject.summary ?? '');
-    setEditHomepage(openProject.homepage ?? '');
-    setEditNpmPackage(openProject.npmPackage ?? '');
-    setEditLocalPath(openProject.localPath ?? '');
-    setEditNotes(openProject.notes ?? '');
-    setLinkRepoInput('');
-    setMergeTargetId('');
-    setDepFilter('all');
-    setDepSearch('');
-    setDocKind('readme');
-    setDocEditing(false);
-    setConfirmDeleteOpen(false);
-  }, [openProject?.id]);
-
   const enrichedProjects = useMemo(() => {
-    return projects.map((project) => ({
-      project,
-      health: computeProjectHealth(project, envVars),
-      pcDiff: compareProjectLocalVsGitHub(project, envVars),
-    }));
+    return projects
+      .map((project) => ({
+        project,
+        health: computeProjectHealth(project, envVars),
+        pcDiff: compareProjectLocalVsGitHub(project, envVars),
+      }))
+      .sort((a, b) => {
+        if (Boolean(a.project.pinned) !== Boolean(b.project.pinned)) {
+          return a.project.pinned ? -1 : 1;
+        }
+        return a.project.name.localeCompare(b.project.name, 'fr');
+      });
   }, [projects, envVars]);
 
   const duplicatePairs = useMemo(() => findDuplicateProjectPairs(projects), [projects]);
@@ -298,7 +267,7 @@ export function ProjectsView({
       if (q) {
         return (
           project.name.toLowerCase().includes(q) ||
-          project.repo.toLowerCase().includes(q) ||
+          (project.repo ?? '').toLowerCase().includes(q) ||
           (project.localPath ?? '').toLowerCase().includes(q) ||
           (project.summary ?? '').toLowerCase().includes(q)
         );
@@ -307,1154 +276,1669 @@ export function ProjectsView({
     });
   }, [enrichedProjects, listFilter, search]);
 
-  const handleSubmitGitHubRepo = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!repoInput.trim()) return;
-    await onAddGitHubRepo(repoInput.trim(), repoCategory);
-    setRepoInput('');
-    setAddModalOpen(false);
+  // Direct active project for right pane: always resolve to an existing project when available
+  const activeEntry = useMemo(() => {
+    if (openProjectId) {
+      const exact = enrichedProjects.find((item) => item.project.id === openProjectId);
+      if (exact) return exact;
+    }
+    return filteredProjects[0] ?? enrichedProjects[0] ?? null;
+  }, [openProjectId, enrichedProjects, filteredProjects]);
+
+  const activeProject = activeEntry?.project ?? null;
+
+  // Sync detail fields whenever the selected project changes
+  useEffect(() => {
+    if (!activeProject) return;
+    setEditSummary(activeProject.summary ?? '');
+    setEditHomepage(activeProject.homepage ?? '');
+    setEditNpmPackage(activeProject.npmPackage ?? '');
+    setEditLocalPath(activeProject.localPath ?? '');
+    setEditNotes(activeProject.notes ?? '');
+    setLinkRepoInput('');
+    setMergeTargetId('');
+    setDepFilter('all');
+    setDepSearch('');
+    setDocKind('readme');
+    setDocEditing(false);
+    setConfirmDeleteOpen(false);
+  }, [activeProject?.id]);
+
+  // Sync mobile view when parent explicitly opens a project (e.g. from Overview or Command Palette)
+  useEffect(() => {
+    if (openProjectId) {
+      setMobileShowDetail(true);
+    }
+  }, [openProjectId]);
+
+  const handleSelectProject = (id: string, tab?: ProjectDetailTab) => {
+    onOpenProject(id, tab ?? activeTab);
+    setMobileShowDetail(true);
   };
 
-  const handleSubmitManual = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!manualName.trim()) return;
-    onAddManualProject({
-      name: manualName.trim(),
-      category: manualCategory,
-      summary: manualSummary.trim() || 'Projet suivi localement.',
-      installedVersion: manualVersion.trim(),
-      latestVersion: manualVersion.trim() || '—',
-      homepage: manualHomepage.trim(),
-      localPath: manualLocalPath.trim(),
-    });
-    setManualName('');
-    setManualSummary('');
-    setManualLocalPath('');
-    setManualVersion('');
-    setManualHomepage('');
-    setAddModalOpen(false);
+  const handleExitBatchMode = () => {
+    setBatchMode(false);
+    setSelectedIds(new Set());
   };
 
-  // =========================================================================
-  // FULL-PAGE TABBED PROJECT DETAIL
-  // =========================================================================
-  if (openProject) {
-    const health = computeProjectHealth(openProject, envVars);
-    const pcDiff = compareProjectLocalVsGitHub(openProject, envVars);
-    const isSyncing = syncingIds.has(openProject.id);
-    const isAuditing = auditingIds.has(openProject.id);
-    const githubUrl = openProject.repo
-      ? safeExternalUrl(`https://github.com/${openProject.repo}`)
-      : null;
-    const homepageUrl = safeExternalUrl(openProject.homepage);
-
-    const projectDeps = openProject.dependencies ?? [];
-    const outdatedDepsCount = projectDeps.filter(
-      (d) => d.updateKind === 'major' || d.updateKind === 'minor' || d.updateKind === 'patch'
-    ).length;
-    const totalVulns = projectDeps.reduce((acc, d) => acc + (d.vulnerabilities?.length ?? 0), 0);
-
-    const filteredDeps = projectDeps.filter((dep) => {
-      if (depFilter === 'cve' && (dep.vulnerabilities?.length ?? 0) === 0) return false;
-      if (
-        depFilter === 'outdated' &&
-        dep.updateKind !== 'major' &&
-        dep.updateKind !== 'minor' &&
-        dep.updateKind !== 'patch'
-      ) {
-        return false;
-      }
-      if (depSearch.trim()) {
-        return dep.name.toLowerCase().includes(depSearch.trim().toLowerCase());
-      }
-      return true;
+  const toggleProjectSelection = (id: string, checked: boolean) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
     });
+  };
 
-    const projectEnvVars = envVars.filter((e) => e.projectId === openProject.id);
-    const missingProjectEnvCount = projectEnvVars.filter((e) => e.required && !e.configured).length;
+  // Derived data for the active project in the right pane
+  const health = activeEntry?.health ?? null;
+  const pcDiff = activeEntry?.pcDiff ?? null;
+  const isSyncing = activeProject ? syncingIds.has(activeProject.id) : false;
+  const isAuditing = activeProject ? auditingIds.has(activeProject.id) : false;
+  const githubUrl = activeProject?.repo
+    ? safeExternalUrl(`https://github.com/${activeProject.repo}`)
+    : null;
+  const homepageUrl = safeExternalUrl(activeProject?.homepage);
 
-    const unlinkedGitHubProjects = projects.filter(
-      (p) => p.id !== openProject.id && Boolean(p.repo.trim()) && !p.localPath
-    );
+  const projectDeps = activeProject?.dependencies ?? [];
+  const outdatedDepsCount = projectDeps.filter(
+    (d) => d.updateKind === 'major' || d.updateKind === 'minor' || d.updateKind === 'patch'
+  ).length;
+  const totalVulns = projectDeps.reduce((acc, d) => acc + (d.vulnerabilities?.length ?? 0), 0);
 
-    const detailsDirty =
-      editSummary !== (openProject.summary ?? '') ||
-      editHomepage !== (openProject.homepage ?? '') ||
-      editNpmPackage !== (openProject.npmPackage ?? '') ||
-      editLocalPath !== (openProject.localPath ?? '') ||
-      editNotes !== (openProject.notes ?? '');
+  const filteredDeps = projectDeps.filter((dep) => {
+    if (depFilter === 'cve' && (dep.vulnerabilities?.length ?? 0) === 0) return false;
+    if (
+      depFilter === 'outdated' &&
+      dep.updateKind !== 'major' &&
+      dep.updateKind !== 'minor' &&
+      dep.updateKind !== 'patch'
+    ) {
+      return false;
+    }
+    if (depSearch.trim()) {
+      return dep.name.toLowerCase().includes(depSearch.trim().toLowerCase());
+    }
+    return true;
+  });
 
-    const handleSaveDetails = (e: React.FormEvent) => {
-      e.preventDefault();
-      onUpdateProject(openProject.id, {
-        summary: editSummary.trim(),
-        homepage: editHomepage.trim() || undefined,
-        npmPackage: editNpmPackage.trim() || undefined,
-        localPath: editLocalPath.trim() || undefined,
-        notes: editNotes.trim() || undefined,
-      });
-    };
+  const projectEnvVars = activeProject
+    ? envVars.filter((e) => e.projectId === activeProject.id)
+    : [];
+  const missingProjectEnvCount = projectEnvVars.filter((e) => e.required && !e.configured).length;
+  const projectReleases = activeProject?.releases ?? [];
 
-    const handleLinkRepo = async (e: React.FormEvent) => {
-      e.preventDefault();
-      if (!linkRepoInput.trim()) return;
-      setLinkingRepo(true);
-      const ok = await onLinkProjectToGitHub(openProject.id, linkRepoInput.trim());
-      setLinkingRepo(false);
+  const unlinkedGitHubProjects = activeProject
+    ? projects.filter(
+        (p) => p.id !== activeProject.id && Boolean(p.repo?.trim()) && !p.localPath
+      )
+    : [];
+
+  const detailsDirty = activeProject
+    ? editSummary !== (activeProject.summary ?? '') ||
+      editHomepage !== (activeProject.homepage ?? '') ||
+      editNpmPackage !== (activeProject.npmPackage ?? '') ||
+      editLocalPath !== (activeProject.localPath ?? '') ||
+      editNotes !== (activeProject.notes ?? '')
+    : false;
+
+  const handleSaveDetails = (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeProject) return;
+    onUpdateProject(activeProject.id, {
+      summary: editSummary.trim(),
+      homepage: editHomepage.trim() || undefined,
+      npmPackage: editNpmPackage.trim() || undefined,
+      localPath: editLocalPath.trim() || undefined,
+      notes: editNotes.trim() || undefined,
+    });
+  };
+
+  const handleLinkRepo = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeProject || !linkRepoInput.trim()) return;
+    setLinkingRepo(true);
+    try {
+      const ok = await onLinkProjectToGitHub(activeProject.id, linkRepoInput.trim());
       if (ok) setLinkRepoInput('');
+    } finally {
+      setLinkingRepo(false);
+    }
+  };
+
+  const handleAddProjectEnv = (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeProject) return;
+    const cleanKey = newEnvKey.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+    if (!cleanKey) return;
+    const entry: EnvVarEntry = {
+      id: createUniqueId(`env-${activeProject.id}-${newEnvScope}-${cleanKey}`),
+      projectId: activeProject.id,
+      key: cleanKey,
+      value: newEnvValue,
+      scope: newEnvScope,
+      required: newEnvRequired,
+      isSecret: isLikelySecretKey(cleanKey),
+      configured: newEnvValue.trim().length > 0,
+      note: newEnvNote.trim() || undefined,
+      updatedAt: new Date().toISOString(),
     };
+    onSetEnvVars([entry, ...envVars]);
+    setNewEnvKey('');
+    setNewEnvValue('');
+    setNewEnvNote('');
+    setEnvModalOpen(false);
+  };
 
-    const handleAddProjectEnv = (e: React.FormEvent) => {
-      e.preventDefault();
-      const cleanKey = newEnvKey.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '_');
-      if (!cleanKey) return;
-      const entry: EnvVarEntry = {
-        id: createUniqueId(`env-${openProject.id}-${newEnvScope}-${cleanKey}`),
-        projectId: openProject.id,
-        key: cleanKey,
-        value: newEnvValue,
-        scope: newEnvScope,
-        required: newEnvRequired,
-        isSecret: isLikelySecretKey(cleanKey),
-        configured: newEnvValue.trim().length > 0,
-        note: newEnvNote.trim() || undefined,
-        updatedAt: new Date().toISOString(),
-      };
-      onSetEnvVars([entry, ...envVars]);
-      setNewEnvKey('');
-      setNewEnvValue('');
-      setNewEnvNote('');
-      setEnvModalOpen(false);
-    };
+  const toggleRevealEnv = (id: string) => {
+    setRevealedEnvIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
-    const toggleRevealEnv = (id: string) => {
-      setRevealedEnvIds((prev) => {
-        const next = new Set(prev);
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
-        return next;
-      });
-    };
-
-    const pcDataItems: DataListItem[] = [
-      {
-        label: 'Statut PC / GitHub',
-        value: pcDiff.label,
-      },
-      {
-        label: 'Version sur le PC',
-        value: <span className="font-mono tabular-nums">{pcDiff.localVersion ?? 'Non scanné'}</span>,
-      },
-      {
-        label: 'Version GitHub',
-        value: <span className="font-mono tabular-nums">{pcDiff.githubVersion ?? 'Aucune release'}</span>,
-      },
-      {
-        label: 'Dépôt GitHub',
-        value: openProject.repo ? (
-          <span className="font-mono">{openProject.repo}</span>
-        ) : (
-          'Non relié'
-        ),
-      },
-      {
-        label: 'Branche locale',
-        value: openProject.gitBranch ? (
-          <span className="font-mono">{openProject.gitBranch}</span>
-        ) : (
-          '—'
-        ),
-      },
-      {
-        label: 'Dossier PC',
-        value: openProject.localPath ? (
-          <span className="font-mono text-xs">{openProject.localPath}</span>
-        ) : (
-          'Non scanné'
-        ),
-      },
-      {
-        label: 'Dernière synchronisation',
-        value: formatRelativeDate(openProject.lastSyncedAt),
-      },
-    ];
-
-    const resolveIssueAction = (issue: ProjectHealthIssue): { label: string; run: () => void } => {
-      switch (issue.kind) {
-        case 'cve':
-        case 'outdated_deps':
-          return { label: 'Voir dépendances', run: () => onChangeTab('dependencies') };
-        case 'missing_env':
-          return { label: 'Voir .env', run: () => onChangeTab('env') };
-        case 'sync_error':
-          return openProject.repo && !githubStatus?.valid
-            ? { label: 'Connecter GitHub', run: onOpenGitHubAuth }
-            : { label: 'Réessayer', run: () => onSyncOne(openProject.id) };
-        default:
-          return {
-            label: 'Scanner dossier',
-            run: () => onOpenLocalScanner(openProject.id),
-          };
-      }
-    };
-
-    return (
-      <div className="space-y-6">
-        {/* Back button */}
-        <div>
-          <button
-            type="button"
-            onClick={onCloseProject}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--mr-text-secondary)] transition-colors hover:text-[var(--mr-text-primary)]"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Retour aux projets
-          </button>
-        </div>
-
-        {/* Clean Project Header */}
-        <PageHeader size="sm">
-          <PageHeaderMain>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <PageHeaderTitle>{openProject.name}</PageHeaderTitle>
-              {health.status === 'attention' && (
-                <Badge size="sm" variant="subtle" tone="warning">
-                  À vérifier
-                </Badge>
-              )}
-              {totalVulns > 0 && (
-                <Badge size="sm" variant="subtle" tone="danger">
-                  {totalVulns} CVE
-                </Badge>
-              )}
-            </div>
-            <PageHeaderDescription>
-              <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                {openProject.repo && (
-                  <span className="inline-flex items-center gap-1 font-mono">
-                    {openProject.isPrivate && <Lock className="h-3 w-3" />}
-                    {openProject.repo}
-                  </span>
-                )}
-                {openProject.repo && <span aria-hidden="true">·</span>}
-                <span className="font-mono tabular-nums">
-                  PC {pcDiff.localVersion ?? '—'} / GitHub {pcDiff.githubVersion ?? '—'}
-                </span>
-                {openProject.gitBranch && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono">{openProject.gitBranch}</span>
-                  </>
-                )}
+  const pcDataItems: DataListItem[] =
+    activeProject && pcDiff
+      ? [
+          { label: 'Statut PC / GitHub', value: pcDiff.label },
+          {
+            label: 'Version sur le PC',
+            value: (
+              <span className="font-mono tabular-nums">{pcDiff.localVersion ?? 'Non scanné'}</span>
+            ),
+          },
+          {
+            label: 'Version GitHub',
+            value: (
+              <span className="font-mono tabular-nums">
+                {pcDiff.githubVersion ?? 'Aucune release'}
               </span>
-            </PageHeaderDescription>
-          </PageHeaderMain>
+            ),
+          },
+          {
+            label: 'Dépôt GitHub',
+            value: activeProject.repo ? (
+              <span className="font-mono">{activeProject.repo}</span>
+            ) : (
+              'Non relié'
+            ),
+          },
+          {
+            label: 'Branche locale',
+            value: activeProject.gitBranch ? (
+              <span className="font-mono">{activeProject.gitBranch}</span>
+            ) : (
+              '—'
+            ),
+          },
+          {
+            label: 'Dossier PC',
+            value: activeProject.localPath ? (
+              <span className="break-all font-mono text-xs">{activeProject.localPath}</span>
+            ) : (
+              'Non scanné'
+            ),
+          },
+          {
+            label: 'Dernière synchronisation',
+            value: formatRelativeDate(activeProject.lastSyncedAt),
+          },
+        ]
+      : [];
 
-          <PageHeaderActions>
-            <Tooltip content={openProject.pinned ? 'Désépingler' : 'Épingler dans la sidebar'}>
-              <IconButton
-                label={openProject.pinned ? 'Désépingler' : 'Épingler'}
-                size="sm"
-                variant={openProject.pinned ? 'secondary' : 'ghost'}
-                onClick={() => onUpdateProject(openProject.id, { pinned: !openProject.pinned })}
-              >
-                <Pin className="h-3.5 w-3.5" />
-              </IconButton>
-            </Tooltip>
+  const resolveIssueAction = (issue: ProjectHealthIssue): { label: string; run: () => void } => {
+    if (!activeProject) return { label: 'Voir', run: () => undefined };
+    switch (issue.kind) {
+      case 'cve':
+      case 'major_deps':
+      case 'outdated_deps':
+        return { label: 'Voir dépendances', run: () => onChangeTab('dependencies') };
+      case 'missing_env':
+        return { label: 'Voir .env', run: () => onChangeTab('env') };
+      case 'sync_error':
+        return activeProject.repo && !githubStatus?.valid
+          ? { label: 'Connecter GitHub', run: onOpenGitHubAuth }
+          : { label: 'Réessayer', run: () => onSyncOne(activeProject.id) };
+      default:
+        return {
+          label: 'Scanner dossier',
+          run: () => onOpenLocalScanner(activeProject.id),
+        };
+    }
+  };
 
-            {openProject.localPath && (
-              <>
-                <Tooltip content="Ouvrir dans VS Code">
-                  <IconButton
-                    label="Ouvrir dans VS Code"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => onOpenLocalTool(openProject, 'vscode')}
-                  >
-                    <Code2 className="h-3.5 w-3.5" />
-                  </IconButton>
-                </Tooltip>
-                <Tooltip content="Ouvrir le terminal système">
-                  <IconButton
-                    label="Ouvrir le terminal système"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => onOpenLocalTool(openProject, 'terminal')}
-                  >
-                    <FolderOpen className="h-3.5 w-3.5" />
-                  </IconButton>
-                </Tooltip>
-              </>
-            )}
+  const filterChips: Array<{ value: ListFilter; label: string; count: number }> = [
+    { value: 'all', label: 'Tous', count: projects.length },
+    { value: 'attention', label: 'Alertes', count: counts.attention },
+    { value: 'drift', label: 'Écarts', count: counts.drift },
+    { value: 'cve', label: 'CVE', count: counts.cve },
+  ];
 
-            <Tooltip content="Ouvrir la console intégrée">
-              <IconButton
-                label="Ouvrir la console intégrée"
-                size="sm"
-                variant="ghost"
-                onClick={() => onOpenConsole(openProject.id)}
-              >
-                <Terminal className="h-3.5 w-3.5" />
-              </IconButton>
-            </Tooltip>
+  return (
+    <div className="space-y-4">
+      {/* Compact Workspace Header */}
+      <PageHeader size="sm">
+        <PageHeaderMain>
+          <PageHeaderTitle>Projets</PageHeaderTitle>
+          <PageHeaderDescription>
+            {projects.length} projet{projects.length > 1 ? 's' : ''}
+            {counts.drift > 0 ? ` · ${counts.drift} écart(s) PC/GitHub` : ''}
+            {counts.cve > 0 ? ` · ${counts.cve} avec CVE` : ''}
+          </PageHeaderDescription>
+        </PageHeaderMain>
 
-            {githubUrl && (
-              <Tooltip content="Ouvrir sur GitHub">
-                <a
-                  href={githubUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--mr-text-secondary)] transition-colors hover:bg-[var(--mr-bg-sunken)] hover:text-[var(--mr-text-primary)]"
-                  aria-label="Ouvrir sur GitHub"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </a>
-              </Tooltip>
-            )}
-
-            {/* Split Sync Button: 1-click Full Sync + Targeted Steps Dropdown */}
-            <div className="inline-flex items-center">
-              <Button
-                size="sm"
-                variant="primary"
-                loading={isSyncing || isAuditing}
-                iconLeading={<RefreshCw className="h-3.5 w-3.5" />}
-                onClick={() => onFullSyncOne(openProject.id)}
-                className="rounded-r-none"
-              >
-                Tout synchroniser
-              </Button>
-              <DropdownMenu
-                align="end"
-                trigger={
-                  <button
-                    type="button"
-                    aria-label="Options de synchronisation ciblée"
-                    className="inline-flex h-8 items-center justify-center rounded-r-md border-l border-white/20 bg-[var(--mr-accent-solid)] px-2 text-white transition-opacity hover:opacity-90"
-                  >
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  </button>
-                }
-                items={(
-                  [
-                    {
-                      value: 'github',
-                      label: 'GitHub / npm uniquement',
-                      icon: <Github className="h-3.5 w-3.5" />,
-                      disabled: !openProject.repo && !openProject.npmPackage,
-                      onSelect: () => onSyncOne(openProject.id),
-                    },
-                    {
-                      value: 'local',
-                      label: openProject.localPath ? 'Re-scanner dossier PC' : 'Scanner un dossier PC…',
-                      icon: <FolderSearch className="h-3.5 w-3.5" />,
-                      onSelect: () =>
-                        openProject.localPath
-                          ? onScanLocalOne(openProject.id)
-                          : onOpenLocalScanner(openProject.id),
-                    },
-                    {
-                      value: 'deps',
-                      label: 'Auditer dépendances & CVE',
-                      icon: <ShieldAlert className="h-3.5 w-3.5" />,
-                      onSelect: () => onAuditDepsOne(openProject.id),
-                    },
-                    {
-                      value: 'env',
-                      label: 'Importer .env.example GitHub',
-                      icon: <KeyRound className="h-3.5 w-3.5" />,
-                      disabled: !openProject.repo,
-                      onSelect: () => onPullEnvTemplateOne(openProject.id),
-                    },
-                    { value: 'sep-git', label: '', type: 'separator' },
-                    {
-                      value: 'git-status',
-                      label: 'Git status (local)',
-                      icon: <GitBranch className="h-3.5 w-3.5" />,
-                      disabled: !openProject.localPath,
-                      onSelect: () => onGitAction(openProject, 'status'),
-                    },
-                    {
-                      value: 'git-fetch',
-                      label: 'Git fetch --all',
-                      icon: <RefreshCw className="h-3.5 w-3.5" />,
-                      disabled: !openProject.localPath,
-                      onSelect: () => onGitAction(openProject, 'fetch'),
-                    },
-                    {
-                      value: 'git-pull',
-                      label: 'Git pull (--ff-only)',
-                      icon: <RefreshCw className="h-3.5 w-3.5" />,
-                      disabled: !openProject.localPath,
-                      onSelect: () => onGitAction(openProject, 'pull'),
-                    },
-                    { value: 'sep-open', label: '', type: 'separator' },
-                    {
-                      value: 'vscode',
-                      label: 'Ouvrir dans VS Code',
-                      icon: <Code2 className="h-3.5 w-3.5" />,
-                      disabled: !openProject.localPath,
-                      onSelect: () => onOpenLocalTool(openProject, 'vscode'),
-                    },
-                    {
-                      value: 'terminal',
-                      label: 'Ouvrir le terminal système',
-                      icon: <FolderOpen className="h-3.5 w-3.5" />,
-                      disabled: !openProject.localPath,
-                      onSelect: () => onOpenLocalTool(openProject, 'terminal'),
-                    },
-                    {
-                      value: 'console',
-                      label: 'Ouvrir la console intégrée',
-                      icon: <Terminal className="h-3.5 w-3.5" />,
-                      onSelect: () => onOpenConsole(openProject.id),
-                    },
-                  ] as DropdownMenuItemData[]
-                )}
-              />
-            </div>
-
-            <Tooltip content="Retirer ce projet du hub">
-              <IconButton
-                label="Supprimer ce projet"
-                size="sm"
-                variant="ghost"
-                tone="danger"
-                onClick={() => setConfirmDeleteOpen(true)}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </IconButton>
-            </Tooltip>
-          </PageHeaderActions>
-        </PageHeader>
-
-        {/* Full-Page Tab Navigation */}
-        <div className="border-b border-[var(--mr-border-subtle)]">
-          <Tabs
+        <PageHeaderActions>
+          <Button
             size="sm"
-            variant="flush"
-            value={activeTab}
-            onValueChange={(v) => onChangeTab(v as ProjectDetailTab)}
-            items={[
-              { value: 'overview', label: 'Aperçu & PC/GitHub' },
-              {
-                value: 'dependencies',
-                label:
-                  totalVulns > 0
-                    ? `Dépendances & CVE (${totalVulns} CVE)`
-                    : projectDeps.length > 0
-                      ? `Dépendances (${projectDeps.length})`
-                      : 'Dépendances & CVE',
-              },
-              {
-                value: 'env',
-                label:
-                  missingProjectEnvCount > 0
-                    ? `Variables .env (${missingProjectEnvCount} manquantes)`
-                    : `Variables .env (${projectEnvVars.length})`,
-              },
-              { value: 'docs', label: 'Documentation' },
-            ]}
-          />
-        </div>
+            variant="outline"
+            loading={scanningWorkspace}
+            iconLeading={<FolderSearch className="h-3.5 w-3.5" />}
+            onClick={hasWorkspacePath ? onQuickScanWorkspace : () => onOpenLocalScanner()}
+          >
+            Scanner PC
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            loading={syncingAll}
+            iconLeading={<RefreshCw className="h-3.5 w-3.5" />}
+            onClick={onSyncAll}
+          >
+            Tout synchroniser
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            iconLeading={<Plus className="h-3.5 w-3.5" />}
+            onClick={() => setAddModalOpen(true)}
+          >
+            Ajouter
+          </Button>
+        </PageHeaderActions>
+      </PageHeader>
 
-        {/* TAB 1: APERÇU & PC/GITHUB */}
-        {activeTab === 'overview' && (
-          <div className="space-y-6">
-            {health.issues.length > 0 && (
-              <Card padding="none" className="divide-y divide-[var(--mr-border-subtle)] overflow-hidden">
-                <div className="px-5 py-3">
-                  <h2 className="text-xs font-semibold text-[var(--mr-text-secondary)]">
-                    Points à vérifier ({health.issues.length})
-                  </h2>
-                </div>
-                {health.issues.map((issue, idx) => {
-                  const act = resolveIssueAction(issue);
-                  const tone: BadgeTone =
-                    issue.severity === 'critical'
-                      ? 'danger'
-                      : issue.severity === 'warning'
-                        ? 'warning'
-                        : 'info';
-                  return (
-                    <div
-                      key={`${issue.kind}-${idx}`}
-                      className="flex flex-col gap-2.5 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between"
-                    >
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Badge size="sm" variant="subtle" tone={tone}>
-                            {issue.severity === 'critical'
-                              ? 'Critique'
-                              : issue.severity === 'warning'
-                                ? 'À vérifier'
-                                : 'Info'}
-                          </Badge>
-                          <span className="text-sm font-medium text-[var(--mr-text-primary)]">
-                            {issue.title}
-                          </span>
-                        </div>
-                        <p className="text-xs text-[var(--mr-text-secondary)]">{issue.detail}</p>
-                      </div>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="shrink-0 self-start sm:self-center"
-                        onClick={act.run}
-                      >
-                        {act.label}
-                      </Button>
-                    </div>
-                  );
-                })}
-              </Card>
-            )}
+      {duplicatePairs.length > 0 && (
+        <Callout
+          size="sm"
+          tone="info"
+          title={`${duplicatePairs.length} doublon${duplicatePairs.length > 1 ? 's' : ''} PC / GitHub détecté${duplicatePairs.length > 1 ? 's' : ''}`}
+          description="Un projet scanné sur ton PC correspond déjà à un dépôt GitHub suivi."
+          actionLabel="Fusionner automatiquement"
+          onAction={() => onMergeDuplicatePairs(duplicatePairs)}
+        />
+      )}
 
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-              {/* PC vs GitHub Comparison */}
-              <div className="space-y-4 lg:col-span-6">
-                <Card padding="md" className="space-y-4">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
-                      État PC vs GitHub
-                    </h2>
-                    {homepageUrl && (
-                      <a
-                        href={homepageUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-xs text-[var(--mr-text-secondary)] hover:text-[var(--mr-text-primary)]"
-                      >
-                        Site web <ExternalLink className="h-3 w-3" />
-                      </a>
-                    )}
-                  </div>
-
-                  <p className="text-xs text-[var(--mr-text-secondary)]">{pcDiff.detail}</p>
-
-                  <DataList items={pcDataItems} />
-
-                  {/* Link local-only project to GitHub or merge */}
-                  {!openProject.repo && (
-                    <div className="space-y-3 border-t border-[var(--mr-border-subtle)] pt-4">
-                      <form onSubmit={(e) => void handleLinkRepo(e)} className="flex gap-2">
-                        <div className="flex-1">
-                          <Input
-                            size="sm"
-                            value={linkRepoInput}
-                            onChange={(e) => setLinkRepoInput(e.target.value)}
-                            placeholder="Relier à GitHub (ex. monority/mon-projet)"
-                          />
-                        </div>
-                        <Button
-                          type="submit"
-                          size="sm"
-                          variant="outline"
-                          loading={linkingRepo}
-                          iconLeading={<Link2 className="h-3.5 w-3.5" />}
-                        >
-                          Relier
-                        </Button>
-                      </form>
-
-                      {unlinkedGitHubProjects.length > 0 && (
-                        <div className="flex gap-2">
-                          <div className="flex-1">
-                            <Select
-                              size="sm"
-                              value={mergeTargetId}
-                              onChange={(e) => setMergeTargetId(e.target.value)}
-                              options={[
-                                { value: '', label: 'Ou fusionner avec un dépôt déjà suivi…' },
-                                ...unlinkedGitHubProjects.map((p) => ({
-                                  value: p.id,
-                                  label: `${p.name} (${p.repo})`,
-                                })),
-                              ]}
-                            />
-                          </div>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={!mergeTargetId}
-                            iconLeading={<Merge className="h-3.5 w-3.5" />}
-                            onClick={() => {
-                              if (!mergeTargetId) return;
-                              const nextId = mergeTargetId;
-                              onMergeProjects(openProject.id, nextId);
-                              onOpenProject(nextId, 'overview');
-                            }}
-                          >
-                            Fusionner
-                          </Button>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </Card>
-
-                {/* Local Git Status & Quick Actions Card */}
-                {openProject.localPath && (
-                  <Card padding="md" className="space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <GitBranch className="h-4 w-4 text-[var(--mr-text-secondary)]" />
-                        <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
-                          État Git local
-                        </h2>
-                        {openProject.localGit && (
-                          <span className="font-mono text-xs tabular-nums text-[var(--mr-text-tertiary)]">
-                            {openProject.localGit.branch || openProject.gitBranch || 'HEAD'}
-                          </span>
-                        )}
-                      </div>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        loading={consoleRunning}
-                        iconLeading={<RefreshCw className="h-3 w-3" />}
-                        onClick={() => onRefreshGitStatus(openProject)}
-                      >
-                        Actualiser
-                      </Button>
-                    </div>
-
-                    {openProject.localGit ? (
-                      <div className="space-y-3">
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                          <span
-                            className={
-                              openProject.localGit.dirtyCount > 0
-                                ? 'font-medium text-amber-600 dark:text-amber-400'
-                                : 'text-emerald-600 dark:text-emerald-400'
-                            }
-                          >
-                            {openProject.localGit.dirtyCount > 0
-                              ? `${openProject.localGit.dirtyCount} fichier${openProject.localGit.dirtyCount > 1 ? 's' : ''} modifié${openProject.localGit.dirtyCount > 1 ? 's' : ''}`
-                              : 'Arbre de travail propre'}
-                          </span>
-                          <span aria-hidden="true" className="text-[var(--mr-text-tertiary)]">·</span>
-                          <span className="font-mono tabular-nums text-[var(--mr-text-secondary)]">
-                            +{openProject.localGit.ahead} / -{openProject.localGit.behind}
-                          </span>
-                          <span aria-hidden="true" className="text-[var(--mr-text-tertiary)]">·</span>
-                          <span className="text-[var(--mr-text-tertiary)]">
-                            {formatRelativeDate(openProject.localGit.checkedAt)}
-                          </span>
-                        </div>
-
-                        {openProject.localGit.lastCommitHash && (
-                          <p className="truncate text-xs text-[var(--mr-text-secondary)]">
-                            <span className="font-mono text-[var(--mr-text-tertiary)]">
-                              {openProject.localGit.lastCommitHash}
-                            </span>{' '}
-                            {openProject.localGit.lastCommitSubject}
-                          </p>
-                        )}
-
-                        {openProject.localGit.modifiedFiles &&
-                          openProject.localGit.modifiedFiles.length > 0 && (
-                            <pre className="max-h-24 overflow-y-auto rounded-md border border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)]/60 px-2.5 py-2 font-mono text-[11px] text-[var(--mr-text-secondary)]">
-                              {openProject.localGit.modifiedFiles.slice(0, 8).join('\n')}
-                              {openProject.localGit.modifiedFiles.length > 8
-                                ? `\n… +${openProject.localGit.modifiedFiles.length - 8} autres`
-                                : ''}
-                            </pre>
-                          )}
-                      </div>
-                    ) : (
-                      <p className="text-xs text-[var(--mr-text-tertiary)]">
-                        Clique sur Actualiser, Fetch ou Pull pour inspecter le dépôt local et voir la sortie dans la console.
-                      </p>
-                    )}
-
-                    <div className="flex flex-wrap items-center gap-2 border-t border-[var(--mr-border-subtle)] pt-3">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={consoleRunning}
-                        onClick={() => onGitAction(openProject, 'fetch')}
-                      >
-                        git fetch
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={consoleRunning}
-                        onClick={() => onGitAction(openProject, 'pull')}
-                      >
-                        git pull
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        iconLeading={<Code2 className="h-3.5 w-3.5" />}
-                        onClick={() => onOpenLocalTool(openProject, 'vscode')}
-                      >
-                        VS Code
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        iconLeading={<FolderOpen className="h-3.5 w-3.5" />}
-                        onClick={() => onOpenLocalTool(openProject, 'terminal')}
-                      >
-                        Terminal
-                      </Button>
-                    </div>
-                  </Card>
-                )}
-              </div>
-
-              {/* Editable project metadata & notes */}
-              <div className="lg:col-span-6">
-                <Card padding="md">
-                  <form onSubmit={handleSaveDetails} className="space-y-4">
-                    <div className="flex items-center justify-between">
-                      <h2 className="text-sm font-semibold text-[var(--mr-text-primary)]">
-                        Informations &amp; Notes
-                      </h2>
-                      {detailsDirty && (
-                        <Button type="submit" size="sm" variant="primary">
-                          Enregistrer
-                        </Button>
-                      )}
-                    </div>
-
-                    <Input
-                      label="Résumé"
-                      size="sm"
-                      value={editSummary}
-                      onChange={(e) => setEditSummary(e.target.value)}
-                      placeholder="Description courte du projet"
-                    />
-
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <Input
-                        label="URL publique"
-                        size="sm"
-                        value={editHomepage}
-                        onChange={(e) => setEditHomepage(e.target.value)}
-                        placeholder="https://…"
-                      />
-                      <Input
-                        label="Paquet npm"
-                        size="sm"
-                        value={editNpmPackage}
-                        onChange={(e) => setEditNpmPackage(e.target.value)}
-                        placeholder="@monority/ui"
-                      />
-                    </div>
-
-                    <Input
-                      label="Dossier local (PC)"
-                      size="sm"
-                      value={editLocalPath}
-                      onChange={(e) => setEditLocalPath(e.target.value)}
-                      placeholder="C:\Dev\mon-projet"
-                    />
-
-                    <Textarea
-                      label="Notes personnelles"
-                      rows={3}
-                      value={editNotes}
-                      onChange={(e) => setEditNotes(e.target.value)}
-                      placeholder="Commandes spécifiques, rappels de déploiement, remarques…"
-                    />
-                  </form>
-                </Card>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* TAB 2: DÉPENDANCES & CVE */}
-        {activeTab === 'dependencies' && (
-          <div className="space-y-4">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="w-56">
-                  <SearchField
-                    size="sm"
-                    clearable
-                    value={depSearch}
-                    onChange={(e) => setDepSearch(e.target.value)}
-                    onClear={() => setDepSearch('')}
-                    placeholder="Filtrer un paquet…"
-                  />
-                </div>
-                <SegmentedControl
-                  size="sm"
-                  value={depFilter}
-                  onValueChange={(v) => setDepFilter(v as DepFilter)}
-                  options={[
-                    { value: 'all', label: `Toutes (${projectDeps.length})` },
-                    { value: 'outdated', label: `MAJ (${outdatedDepsCount})` },
-                    { value: 'cve', label: `CVE (${totalVulns})` },
-                  ]}
-                />
-              </div>
-
-              <div className="flex items-center gap-2">
-                {projectDeps.length > 0 && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    loading={isAuditing}
-                    iconLeading={<ShieldAlert className="h-3.5 w-3.5" />}
-                    onClick={() => onAuditCveOne(openProject.id)}
-                  >
-                    Scanner CVE
-                  </Button>
-                )}
+      {/* Empty Hub State */}
+      {projects.length === 0 ? (
+        <Card padding="lg">
+          <EmptyState
+            icon={<FolderGit2 className="h-6 w-6 text-[var(--mr-text-tertiary)]" />}
+            title="Aucun projet suivi"
+            description="Ajoute un dépôt GitHub ou scanne un dossier de ton PC pour commencer."
+            action={
+              <div className="flex flex-wrap justify-center gap-2">
                 <Button
                   size="sm"
-                  variant="primary"
-                  loading={isAuditing}
-                  iconLeading={<RefreshCw className="h-3.5 w-3.5" />}
-                  onClick={() => onAuditDepsOne(openProject.id)}
+                  variant="outline"
+                  iconLeading={<FolderSearch className="h-3.5 w-3.5" />}
+                  onClick={() => onOpenLocalScanner()}
                 >
-                  Auditer dépendances
+                  Scanner un dossier PC
                 </Button>
-              </div>
-            </div>
-
-            <Card padding="none" className="overflow-hidden">
-              {projectDeps.length === 0 ? (
-                <div className="p-10">
-                  <EmptyState
-                    icon={<ShieldAlert className="h-6 w-6 text-[var(--mr-text-tertiary)]" />}
-                    title="Aucune dépendance analysée"
-                    description="Lance un audit depuis GitHub (package.json / Cargo.toml) ou scanne le dossier local du projet."
-                    action={
-                      <div className="flex flex-wrap justify-center gap-2">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => onOpenLocalScanner(openProject.id)}
-                        >
-                          Scanner le dossier PC
-                        </Button>
-                        {openProject.repo && (
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            loading={isAuditing}
-                            onClick={() => onAuditDepsOne(openProject.id)}
-                          >
-                            Auditer depuis GitHub
-                          </Button>
-                        )}
-                      </div>
-                    }
-                  />
-                </div>
-              ) : filteredDeps.length === 0 ? (
-                <p className="px-5 py-8 text-center text-xs text-[var(--mr-text-secondary)]">
-                  Aucun paquet ne correspond à ce filtre.
-                </p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="border-b border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)]/50 text-[var(--mr-text-secondary)]">
-                      <tr>
-                        <th className="px-5 py-3 font-medium">Paquet</th>
-                        <th className="px-4 py-3 font-medium">Installée</th>
-                        <th className="px-4 py-3 font-medium">Dernière</th>
-                        <th className="px-5 py-3 text-right font-medium">Statut</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--mr-border-subtle)]">
-                      {filteredDeps.map((dep) => {
-                        const vulns = dep.vulnerabilities ?? [];
-                        const isMajor = dep.updateKind === 'major';
-                        const isOutdated =
-                          dep.updateKind === 'major' ||
-                          dep.updateKind === 'minor' ||
-                          dep.updateKind === 'patch';
-                        return (
-                          <tr key={`${dep.section}-${dep.name}`} className="align-top">
-                            <td className="px-5 py-3">
-                              <p className="font-mono text-xs font-medium text-[var(--mr-text-primary)]">
-                                {dep.name}
-                              </p>
-                              <p className="mt-0.5 text-[11px] text-[var(--mr-text-tertiary)]">
-                                {dep.ecosystem ?? 'npm'} ·{' '}
-                                {dep.section === 'devDependencies' ? 'dev' : 'prod'}
-                              </p>
-                              {vulns.length > 0 && (
-                                <div className="mt-2 space-y-1">
-                                  {vulns.map((v) => {
-                                    const safeUrl = safeExternalUrl(v.url);
-                                    return (
-                                      <p
-                                        key={v.id}
-                                        className="text-[11px] text-[var(--mr-text-secondary)]"
-                                      >
-                                        {safeUrl ? (
-                                          <a
-                                            href={safeUrl}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            className="font-mono font-medium text-red-600 underline-offset-2 hover:underline dark:text-red-400"
-                                          >
-                                            {v.id}
-                                          </a>
-                                        ) : (
-                                          <span className="font-mono font-medium text-red-600 dark:text-red-400">
-                                            {v.id}
-                                          </span>
-                                        )}
-                                        {' · '}
-                                        {v.summary}
-                                        {v.fixedVersion ? ` (corrigé en ${v.fixedVersion})` : ''}
-                                      </p>
-                                    );
-                                  })}
-                                </div>
-                              )}
-                            </td>
-                            <td className="px-4 py-3 font-mono tabular-nums text-[var(--mr-text-secondary)]">
-                              {dep.currentClean || dep.currentSpec}
-                            </td>
-                            <td className="px-4 py-3 font-mono tabular-nums text-[var(--mr-text-primary)]">
-                              {dep.latestVersion ?? '—'}
-                            </td>
-                            <td className="px-5 py-3 text-right">
-                              {vulns.length > 0 ? (
-                                <Badge size="sm" variant="subtle" tone="danger">
-                                  {vulns.length} CVE
-                                </Badge>
-                              ) : isOutdated ? (
-                                <Badge
-                                  size="sm"
-                                  variant="subtle"
-                                  tone={isMajor ? 'warning' : 'info'}
-                                >
-                                  MAJ {dep.updateKind}
-                                </Badge>
-                              ) : (
-                                <span className="text-[var(--mr-text-tertiary)]">À jour</span>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </Card>
-          </div>
-        )}
-
-        {/* TAB 3: VARIABLES .ENV DU PROJET */}
-        {activeTab === 'env' && (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-xs text-[var(--mr-text-secondary)]">
-                {projectEnvVars.length} variable{projectEnvVars.length > 1 ? 's' : ''} chiffrée
-                {projectEnvVars.length > 1 ? 's' : ''} AES-256-GCM
-                {missingProjectEnvCount > 0 &&
-                  ` · ${missingProjectEnvCount} requise${missingProjectEnvCount > 1 ? 's' : ''} manquante${missingProjectEnvCount > 1 ? 's' : ''}`}
-              </p>
-              <div className="flex items-center gap-2">
-                {openProject.repo && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => onPullEnvTemplateOne(openProject.id)}
-                  >
-                    Importer .env.example
-                  </Button>
-                )}
                 <Button
                   size="sm"
                   variant="primary"
                   iconLeading={<Plus className="h-3.5 w-3.5" />}
-                  onClick={() => setEnvModalOpen(true)}
+                  onClick={() => setAddModalOpen(true)}
                 >
-                  Ajouter une variable
+                  Ajouter un projet
                 </Button>
               </div>
-            </div>
-
-            <Card padding="none" className="overflow-hidden">
-              {projectEnvVars.length === 0 ? (
-                <div className="p-10">
-                  <EmptyState
-                    icon={<KeyRound className="h-6 w-6 text-[var(--mr-text-tertiary)]" />}
-                    title="Aucune variable .env"
-                    description="Ajoute une clé manuellement, importe .env.example depuis GitHub ou scanne le dossier local."
-                    action={
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        iconLeading={<Plus className="h-3.5 w-3.5" />}
-                        onClick={() => setEnvModalOpen(true)}
-                      >
-                        Ajouter une variable
-                      </Button>
-                    }
-                  />
+            }
+          />
+        </Card>
+      ) : (
+        /* Master-Detail Split Layout: Project List Left + Direct Detail Right */
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[308px_minmax(0,1fr)] xl:grid-cols-[332px_minmax(0,1fr)]">
+          {/* LEFT PANE: Compact Project List */}
+          <aside
+            className={`${mobileShowDetail ? 'hidden lg:block' : 'block'} lg:sticky lg:top-4`}
+          >
+            <Card padding="none" className="flex flex-col overflow-hidden">
+              {/* Search + Batch toggle */}
+              <div className="space-y-2.5 border-b border-[var(--mr-border-subtle)] p-3">
+                <div className="flex items-center gap-1.5">
+                  <div className="min-w-0 flex-1">
+                    <SearchField
+                      size="sm"
+                      clearable
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      onClear={() => setSearch('')}
+                      placeholder="Rechercher un projet…"
+                    />
+                  </div>
+                  <Tooltip content={batchMode ? 'Quitter la sélection multiple' : 'Sélection multiple'}>
+                    <IconButton
+                      size="sm"
+                      variant={batchMode ? 'secondary' : 'ghost'}
+                      label={batchMode ? 'Quitter la sélection multiple' : 'Sélection multiple'}
+                      onClick={() => {
+                        if (batchMode) handleExitBatchMode();
+                        else setBatchMode(true);
+                      }}
+                    >
+                      <ListChecks className="h-3.5 w-3.5" />
+                    </IconButton>
+                  </Tooltip>
                 </div>
-              ) : (
-                <div className="divide-y divide-[var(--mr-border-subtle)]">
-                  {projectEnvVars.map((entry) => {
-                    const revealed = revealedEnvIds.has(entry.id) || !entry.isSecret;
+
+                {/* Crisp 1-line filter bar */}
+                <div className="grid grid-cols-4 gap-0.5 rounded-md bg-[var(--mr-bg-sunken)] p-0.5">
+                  {filterChips.map((chip) => {
+                    const active = listFilter === chip.value;
                     return (
-                      <div
-                        key={entry.id}
-                        className="flex flex-col gap-3 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+                      <button
+                        key={chip.value}
+                        type="button"
+                        onClick={() => setListFilter(chip.value)}
+                        className={`flex items-center justify-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium transition-colors ${
+                          active
+                            ? 'bg-[var(--mr-bg-surface)] text-[var(--mr-text-primary)] shadow-xs'
+                            : 'text-[var(--mr-text-tertiary)] hover:text-[var(--mr-text-primary)]'
+                        }`}
                       >
-                        <div className="min-w-0 sm:w-56">
-                          <div className="flex items-center gap-2">
-                            <span className="truncate font-mono text-xs font-semibold text-[var(--mr-text-primary)]">
-                              {entry.key}
-                            </span>
-                            {entry.required && !entry.configured && (
-                              <Badge size="sm" variant="subtle" tone="danger">
-                                Manquante
-                              </Badge>
-                            )}
-                          </div>
-                          <p className="mt-0.5 text-[11px] text-[var(--mr-text-tertiary)]">
-                            {entry.scope}
-                            {entry.note ? ` · ${entry.note}` : ''}
-                          </p>
-                        </div>
-
-                        <div className="flex flex-1 items-center gap-1.5">
-                          <div className="flex-1">
-                            <Input
-                              size="sm"
-                              type={revealed ? 'text' : 'password'}
-                              value={entry.value}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                onSetEnvVars(
-                                  envVars.map((item) =>
-                                    item.id === entry.id
-                                      ? {
-                                          ...item,
-                                          value: val,
-                                          configured: val.trim().length > 0,
-                                          updatedAt: new Date().toISOString(),
-                                        }
-                                      : item
-                                  )
-                                );
-                              }}
-                              placeholder={entry.required ? 'Valeur requise…' : 'Optionnel…'}
-                              className="font-mono text-xs"
-                            />
-                          </div>
-
-                          {entry.isSecret && (
-                            <Tooltip content={revealed ? 'Masquer' : 'Afficher'}>
-                              <IconButton
-                                label={revealed ? 'Masquer' : 'Afficher'}
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => toggleRevealEnv(entry.id)}
-                              >
-                                {revealed ? (
-                                  <EyeOff className="h-3.5 w-3.5" />
-                                ) : (
-                                  <Eye className="h-3.5 w-3.5" />
-                                )}
-                              </IconButton>
-                            </Tooltip>
-                          )}
-
-                          {entry.value && (
-                            <CopyButton value={entry.value} size="sm" variant="ghost" />
-                          )}
-
-                          <Tooltip content="Supprimer">
-                            <IconButton
-                              label="Supprimer cette variable"
-                              size="sm"
-                              variant="ghost"
-                              tone="danger"
-                              onClick={() =>
-                                onSetEnvVars(envVars.filter((item) => item.id !== entry.id))
-                              }
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </IconButton>
-                          </Tooltip>
-                        </div>
-                      </div>
+                        <span className="truncate">{chip.label}</span>
+                        <span className="font-mono text-[10px] tabular-nums opacity-75">
+                          {chip.count}
+                        </span>
+                      </button>
                     );
                   })}
                 </div>
-              )}
-            </Card>
-          </div>
-        )}
+              </div>
 
-        {/* TAB 4: DOCUMENTATION */}
-        {activeTab === 'docs' && (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <SegmentedControl
-                size="sm"
-                value={docKind}
-                onValueChange={(v) => {
-                  setDocKind(v as 'readme' | 'license');
-                  setDocEditing(false);
+              {/* Optional Batch Selection Controls */}
+              {batchMode && (
+                <div className="space-y-2 border-b border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)]/60 px-3 py-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <Checkbox
+                      size="sm"
+                      checked={
+                        filteredProjects.length > 0 &&
+                        filteredProjects.every(({ project }) => selectedIds.has(project.id))
+                      }
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedIds(new Set(filteredProjects.map((x) => x.project.id)));
+                        } else {
+                          setSelectedIds(new Set());
+                        }
+                      }}
+                      label={
+                        selectedIds.size > 0
+                          ? `${selectedIds.size} sélectionné${selectedIds.size > 1 ? 's' : ''}`
+                          : 'Tout sélectionner'
+                      }
+                    />
+                    <button
+                      type="button"
+                      onClick={handleExitBatchMode}
+                      className="text-[11px] text-[var(--mr-text-tertiary)] hover:text-[var(--mr-text-primary)]"
+                    >
+                      Fermer
+                    </button>
+                  </div>
+                  {selectedIds.size > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => onSyncBatch(Array.from(selectedIds), 'full')}
+                      >
+                        Tout sync
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => onSyncBatch(Array.from(selectedIds), 'sync')}
+                      >
+                        GitHub
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => onSyncBatch(Array.from(selectedIds), 'deps')}
+                      >
+                        Déps
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Scrollable Project Rows */}
+              <div className="max-h-[calc(100vh-280px)] min-h-[240px] divide-y divide-[var(--mr-border-subtle)] overflow-y-auto overscroll-contain">
+                {filteredProjects.length === 0 ? (
+                  <p className="px-4 py-8 text-center text-xs text-[var(--mr-text-tertiary)]">
+                    Aucun projet ne correspond à ce filtre.
+                  </p>
+                ) : (
+                  filteredProjects.map(({ project, health: rowHealth, pcDiff: rowDiff }) => {
+                    const isSelected = activeProject?.id === project.id;
+                    const isRowSyncing = syncingIds.has(project.id) || auditingIds.has(project.id);
+                    const hasDrift =
+                      rowDiff.status === 'pc_behind' || rowDiff.status === 'pc_ahead';
+                    const dotTone =
+                      rowHealth.vulnCount > 0
+                        ? 'danger'
+                        : rowHealth.status === 'attention'
+                          ? 'warning'
+                          : rowHealth.status === 'update_available' || hasDrift
+                            ? 'info'
+                            : rowHealth.status === 'up_to_date'
+                              ? 'success'
+                              : 'neutral';
+
+                    return (
+                      <div
+                        key={project.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => handleSelectProject(project.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleSelectProject(project.id);
+                          }
+                        }}
+                        className={`group relative flex cursor-pointer items-center gap-2.5 px-3 py-2.5 text-left transition-colors ${
+                          isSelected
+                            ? 'bg-[var(--mr-bg-sunken)]/85 text-[var(--mr-text-primary)]'
+                            : 'hover:bg-[var(--mr-bg-sunken)]/45'
+                        }`}
+                      >
+                        {isSelected && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute inset-y-1.5 left-0 w-0.5 rounded-r bg-[var(--mr-accent-solid)]"
+                          />
+                        )}
+
+                        {batchMode && (
+                          <div onClick={(e) => e.stopPropagation()} className="shrink-0">
+                            <Checkbox
+                              size="sm"
+                              aria-label={`Sélectionner ${project.name}`}
+                              checked={selectedIds.has(project.id)}
+                              onChange={(e) =>
+                                toggleProjectSelection(project.id, e.target.checked)
+                              }
+                            />
+                          </div>
+                        )}
+
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <span
+                                className={`truncate text-[13px] ${
+                                  isSelected
+                                    ? 'font-semibold text-[var(--mr-text-primary)]'
+                                    : 'font-medium text-[var(--mr-text-primary)]'
+                                }`}
+                              >
+                                {project.name}
+                              </span>
+                              {project.pinned && (
+                                <Pin
+                                  className="h-3 w-3 shrink-0 text-[var(--mr-accent-solid)]"
+                                  aria-label="Épinglé"
+                                />
+                              )}
+                              {project.isPrivate && (
+                                <Lock
+                                  className="h-3 w-3 shrink-0 text-[var(--mr-text-tertiary)]"
+                                  aria-label="Privé"
+                                />
+                              )}
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              {rowHealth.vulnCount > 0 ? (
+                                <span className="font-mono text-[10px] font-semibold tabular-nums text-rose-500">
+                                  {rowHealth.vulnCount} CVE
+                                </span>
+                              ) : (
+                                <StatusDot
+                                  size="sm"
+                                  tone={dotTone}
+                                  label={rowDiff.label}
+                                />
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="mt-0.5 flex items-center justify-between gap-2">
+                            <span className="truncate font-mono text-[11px] tabular-nums text-[var(--mr-text-tertiary)]">
+                              {rowDiff.localVersion || rowDiff.githubVersion
+                                ? `${rowDiff.localVersion ?? '—'} / ${rowDiff.githubVersion ?? '—'}`
+                                : project.repo || project.localPath || 'Local'}
+                              {project.localGit && project.localGit.dirtyCount > 0
+                                ? ` · ${project.localGit.dirtyCount} mod.`
+                                : ''}
+                            </span>
+
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className={`shrink-0 transition-opacity ${
+                                isRowSyncing
+                                  ? 'opacity-100'
+                                  : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
+                              }`}
+                            >
+                              <Tooltip content="Tout synchroniser (console live)" side="top">
+                                <IconButton
+                                  size="sm"
+                                  variant="ghost"
+                                  loading={isRowSyncing}
+                                  label={`Synchroniser ${project.name}`}
+                                  onClick={() => onFullSyncOne(project.id)}
+                                  className="h-6 w-6"
+                                >
+                                  <RefreshCw className="h-3 w-3" />
+                                </IconButton>
+                              </Tooltip>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Subtle Left Pane Footer */}
+              <div className="flex items-center justify-between border-t border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)]/35 px-3 py-2">
+                <span className="font-mono text-[11px] tabular-nums text-[var(--mr-text-tertiary)]">
+                  {filteredProjects.length} / {projects.length}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  loading={auditingAll}
+                  iconLeading={<ShieldAlert className="h-3 w-3" />}
+                  onClick={onAuditAllDeps}
+                >
+                  Auditer déps
+                </Button>
+              </div>
+            </Card>
+          </aside>
+
+          {/* RIGHT PANE: Direct Project Detail */}
+          <section
+            className={`min-w-0 space-y-4 ${mobileShowDetail ? 'block' : 'hidden lg:block'}`}
+          >
+            {/* Mobile back button only */}
+            <div className="lg:hidden">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileShowDetail(false);
+                  onCloseProject();
                 }}
-                options={[
-                  { value: 'readme', label: openProject.docPath || 'README.md' },
-                  { value: 'license', label: `Licence (${openProject.licenseSpdx || 'LICENSE'})` },
-                ]}
-              />
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setDocEditing((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--mr-text-secondary)] hover:text-[var(--mr-text-primary)]"
               >
-                {docEditing ? 'Aperçu' : 'Modifier'}
-              </Button>
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Liste des projets
+              </button>
             </div>
 
-            <Card padding="lg">
-              {docEditing ? (
-                <Textarea
-                  rows={16}
-                  value={docKind === 'readme' ? openProject.docMarkdown : openProject.licenseText}
-                  onChange={(e) =>
-                    onUpdateProject(
-                      openProject.id,
-                      docKind === 'readme'
-                        ? { docMarkdown: e.target.value }
-                        : { licenseText: e.target.value }
-                    )
-                  }
-                  className="font-mono text-xs"
+            {!activeProject || !health || !pcDiff ? (
+              <Card padding="lg">
+                <EmptyState
+                  icon={<FolderGit2 className="h-6 w-6 text-[var(--mr-text-tertiary)]" />}
+                  title="Sélectionne un projet"
+                  description="Choisis un projet dans la liste à gauche pour afficher sa fiche complète."
                 />
-              ) : docKind === 'readme' ? (
-                <MarkdownView
-                  content={openProject.docMarkdown || '_Aucun README synchronisé._'}
-                />
-              ) : (
-                <pre className="whitespace-pre-wrap font-mono text-xs leading-relaxed text-[var(--mr-text-secondary)]">
-                  {openProject.licenseText || 'Aucun texte de licence enregistré.'}
-                </pre>
-              )}
-            </Card>
-          </div>
-        )}
+              </Card>
+            ) : (
+              <div className="space-y-4">
+                {/* Direct Project Header Card */}
+                <Card padding="none" className="overflow-hidden">
+                  <div className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="truncate font-display text-lg font-semibold tracking-tight text-[var(--mr-text-primary)]">
+                          {activeProject.name}
+                        </h2>
+                        {totalVulns > 0 && (
+                          <Badge size="sm" variant="subtle" tone="danger">
+                            {totalVulns} CVE
+                          </Badge>
+                        )}
+                        {health.status === 'attention' && totalVulns === 0 && (
+                          <Badge size="sm" variant="subtle" tone="warning">
+                            À vérifier
+                          </Badge>
+                        )}
+                      </div>
 
-        {/* Add project .env Modal */}
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--mr-text-secondary)]">
+                        {activeProject.repo && (
+                          <span className="inline-flex items-center gap-1 font-mono">
+                            {activeProject.isPrivate && <Lock className="h-3 w-3" />}
+                            {activeProject.repo}
+                          </span>
+                        )}
+                        {activeProject.repo && <span aria-hidden="true">·</span>}
+                        <span className="font-mono tabular-nums">
+                          PC {pcDiff.localVersion ?? '—'} / GitHub {pcDiff.githubVersion ?? '—'}
+                        </span>
+                        {activeProject.gitBranch && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono">{activeProject.gitBranch}</span>
+                          </>
+                        )}
+                        <span aria-hidden="true">·</span>
+                        <span className="text-[var(--mr-text-tertiary)]">
+                          Synchro {formatRelativeDate(activeProject.lastSyncedAt)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Streamlined Action Toolbar */}
+                    <div className="flex shrink-0 flex-wrap items-center gap-1">
+                      <Tooltip content={activeProject.pinned ? 'Désépingler' : 'Épingler'}>
+                        <IconButton
+                          label={activeProject.pinned ? 'Désépingler' : 'Épingler'}
+                          size="sm"
+                          variant={activeProject.pinned ? 'secondary' : 'ghost'}
+                          onClick={() =>
+                            onUpdateProject(activeProject.id, { pinned: !activeProject.pinned })
+                          }
+                        >
+                          <Pin className="h-3.5 w-3.5" />
+                        </IconButton>
+                      </Tooltip>
+
+                      {activeProject.localPath && (
+                        <Tooltip content="Ouvrir dans VS Code">
+                          <IconButton
+                            label="Ouvrir dans VS Code"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => onOpenLocalTool(activeProject, 'vscode')}
+                          >
+                            <Code2 className="h-3.5 w-3.5" />
+                          </IconButton>
+                        </Tooltip>
+                      )}
+
+                      {githubUrl && (
+                        <Tooltip content="Ouvrir sur GitHub">
+                          <a
+                            href={githubUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--mr-text-secondary)] transition-colors hover:bg-[var(--mr-bg-sunken)] hover:text-[var(--mr-text-primary)]"
+                            aria-label="Ouvrir sur GitHub"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
+                        </Tooltip>
+                      )}
+
+                      {/* 1-click Full Sync + Targeted Actions Dropdown */}
+                      <div className="ml-1 inline-flex items-center">
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          loading={isSyncing || isAuditing}
+                          iconLeading={<RefreshCw className="h-3.5 w-3.5" />}
+                          onClick={() => onFullSyncOne(activeProject.id)}
+                          className="rounded-r-none"
+                        >
+                          Tout synchroniser
+                        </Button>
+                        <DropdownMenu
+                          align="end"
+                          trigger={
+                            <button
+                              type="button"
+                              aria-label="Options de synchronisation et actions"
+                              className="inline-flex h-8 items-center justify-center rounded-r-md border-l border-white/20 bg-[var(--mr-accent-solid)] px-2 text-white transition-opacity hover:opacity-90"
+                            >
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            </button>
+                          }
+                          items={
+                            [
+                              {
+                                value: 'github',
+                                label: 'GitHub / npm uniquement',
+                                icon: <Github className="h-3.5 w-3.5" />,
+                                disabled: !activeProject.repo && !activeProject.npmPackage,
+                                onSelect: () => onSyncOne(activeProject.id),
+                              },
+                              {
+                                value: 'local',
+                                label: activeProject.localPath
+                                  ? 'Re-scanner dossier PC'
+                                  : 'Scanner un dossier PC…',
+                                icon: <FolderSearch className="h-3.5 w-3.5" />,
+                                onSelect: () =>
+                                  activeProject.localPath
+                                    ? onScanLocalOne(activeProject.id)
+                                    : onOpenLocalScanner(activeProject.id),
+                              },
+                              {
+                                value: 'deps',
+                                label: 'Auditer dépendances & CVE',
+                                icon: <ShieldAlert className="h-3.5 w-3.5" />,
+                                onSelect: () => onAuditDepsOne(activeProject.id),
+                              },
+                              {
+                                value: 'env',
+                                label: 'Importer .env.example GitHub',
+                                icon: <KeyRound className="h-3.5 w-3.5" />,
+                                disabled: !activeProject.repo,
+                                onSelect: () => onPullEnvTemplateOne(activeProject.id),
+                              },
+                              { value: 'sep-git', label: '', type: 'separator' },
+                              {
+                                value: 'git-status',
+                                label: 'Git status (local)',
+                                icon: <GitBranch className="h-3.5 w-3.5" />,
+                                disabled: !activeProject.localPath,
+                                onSelect: () => onGitAction(activeProject, 'status'),
+                              },
+                              {
+                                value: 'git-fetch',
+                                label: 'Git fetch --all',
+                                icon: <RefreshCw className="h-3.5 w-3.5" />,
+                                disabled: !activeProject.localPath,
+                                onSelect: () => onGitAction(activeProject, 'fetch'),
+                              },
+                              {
+                                value: 'git-pull',
+                                label: 'Git pull (--ff-only)',
+                                icon: <RefreshCw className="h-3.5 w-3.5" />,
+                                disabled: !activeProject.localPath,
+                                onSelect: () => onGitAction(activeProject, 'pull'),
+                              },
+                              { value: 'sep-tools', label: '', type: 'separator' },
+                              {
+                                value: 'terminal',
+                                label: 'Ouvrir le terminal système',
+                                icon: <FolderOpen className="h-3.5 w-3.5" />,
+                                disabled: !activeProject.localPath,
+                                onSelect: () => onOpenLocalTool(activeProject, 'terminal'),
+                              },
+                              {
+                                value: 'console',
+                                label: 'Ouvrir la console intégrée',
+                                icon: <Terminal className="h-3.5 w-3.5" />,
+                                onSelect: () => onOpenConsole(activeProject.id),
+                              },
+                              { value: 'sep-del', label: '', type: 'separator' },
+                              {
+                                value: 'delete',
+                                label: 'Retirer ce projet du hub',
+                                icon: <Trash2 className="h-3.5 w-3.5" />,
+                                tone: 'danger',
+                                onSelect: () => setConfirmDeleteOpen(true),
+                              },
+                            ] as DropdownMenuItemData[]
+                          }
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Flush Tab Strip Attached Directly to Project Header */}
+                  <div className="border-t border-[var(--mr-border-subtle)] px-4">
+                    <Tabs
+                      size="sm"
+                      variant="flush"
+                      value={activeTab}
+                      onValueChange={(v) => onChangeTab(v as ProjectDetailTab)}
+                      items={[
+                        { value: 'overview', label: 'Aperçu & Git' },
+                        {
+                          value: 'dependencies',
+                          label:
+                            totalVulns > 0
+                              ? `Dépendances (${totalVulns} CVE)`
+                              : projectDeps.length > 0
+                                ? `Dépendances (${projectDeps.length})`
+                                : 'Dépendances',
+                        },
+                        {
+                          value: 'env',
+                          label:
+                            missingProjectEnvCount > 0
+                              ? `.env (${missingProjectEnvCount} manq.)`
+                              : `.env (${projectEnvVars.length})`,
+                        },
+                        {
+                          value: 'docs',
+                          label:
+                            projectReleases.length > 0
+                              ? `Docs & Releases (${projectReleases.length})`
+                              : 'Docs & Releases',
+                        },
+                      ]}
+                    />
+                  </div>
+                </Card>
+
+                {/* TAB 1: APERÇU & GIT */}
+                {activeTab === 'overview' && (
+                  <div className="space-y-4">
+                    {health.issues.length > 0 && (
+                      <Card
+                        padding="none"
+                        className="divide-y divide-[var(--mr-border-subtle)] overflow-hidden"
+                      >
+                        <div className="px-4 py-2.5">
+                          <h3 className="text-xs font-semibold text-[var(--mr-text-secondary)]">
+                            Points à vérifier ({health.issues.length})
+                          </h3>
+                        </div>
+                        {health.issues.map((issue, idx) => {
+                          const act = resolveIssueAction(issue);
+                          const tone: BadgeTone =
+                            issue.severity === 'critical'
+                              ? 'danger'
+                              : issue.severity === 'warning'
+                                ? 'warning'
+                                : 'info';
+                          return (
+                            <div
+                              key={`${issue.kind}-${idx}`}
+                              className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <Badge size="sm" variant="subtle" tone={tone}>
+                                    {issue.severity === 'critical'
+                                      ? 'Critique'
+                                      : issue.severity === 'warning'
+                                        ? 'À vérifier'
+                                        : 'Info'}
+                                  </Badge>
+                                  <span className="text-xs font-medium text-[var(--mr-text-primary)]">
+                                    {issue.title}
+                                  </span>
+                                </div>
+                                <p className="text-xs text-[var(--mr-text-secondary)]">
+                                  {issue.detail}
+                                </p>
+                              </div>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="shrink-0 self-start sm:self-center"
+                                onClick={act.run}
+                              >
+                                {act.label}
+                              </Button>
+                            </div>
+                          );
+                        })}
+                      </Card>
+                    )}
+
+                    <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+                      {/* Left Column: PC vs GitHub + Local Git */}
+                      <div className="space-y-4 xl:col-span-7">
+                        <Card padding="md" className="space-y-3.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <h3 className="text-sm font-semibold text-[var(--mr-text-primary)]">
+                              État PC vs GitHub
+                            </h3>
+                            {homepageUrl && (
+                              <a
+                                href={homepageUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 text-xs text-[var(--mr-text-secondary)] hover:text-[var(--mr-text-primary)]"
+                              >
+                                Site web <ExternalLink className="h-3 w-3" />
+                              </a>
+                            )}
+                          </div>
+
+                          <p className="text-xs text-[var(--mr-text-secondary)]">{pcDiff.detail}</p>
+
+                          <DataList items={pcDataItems} />
+
+                          {!activeProject.repo && (
+                            <div className="space-y-3 border-t border-[var(--mr-border-subtle)] pt-3.5">
+                              <form
+                                onSubmit={(e) => void handleLinkRepo(e)}
+                                className="flex gap-2"
+                              >
+                                <div className="flex-1">
+                                  <Input
+                                    size="sm"
+                                    value={linkRepoInput}
+                                    onChange={(e) => setLinkRepoInput(e.target.value)}
+                                    placeholder="Relier à GitHub (ex. monority/mon-projet)"
+                                  />
+                                </div>
+                                <Button
+                                  type="submit"
+                                  size="sm"
+                                  variant="outline"
+                                  loading={linkingRepo}
+                                  iconLeading={<Link2 className="h-3.5 w-3.5" />}
+                                >
+                                  Relier
+                                </Button>
+                              </form>
+
+                              {unlinkedGitHubProjects.length > 0 && (
+                                <div className="flex gap-2">
+                                  <div className="flex-1">
+                                    <Select
+                                      size="sm"
+                                      value={mergeTargetId}
+                                      onChange={(e) => setMergeTargetId(e.target.value)}
+                                      options={[
+                                        {
+                                          value: '',
+                                          label: 'Ou fusionner avec un dépôt déjà suivi…',
+                                        },
+                                        ...unlinkedGitHubProjects.map((p) => ({
+                                          value: p.id,
+                                          label: `${p.name} (${p.repo})`,
+                                        })),
+                                      ]}
+                                    />
+                                  </div>
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={!mergeTargetId}
+                                    iconLeading={<Merge className="h-3.5 w-3.5" />}
+                                    onClick={() => {
+                                      if (!mergeTargetId) return;
+                                      const nextId = mergeTargetId;
+                                      onMergeProjects(activeProject.id, nextId);
+                                      onOpenProject(nextId, 'overview');
+                                    }}
+                                  >
+                                    Fusionner
+                                  </Button>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </Card>
+
+                        {activeProject.localPath && (
+                          <Card padding="md" className="space-y-3.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <GitBranch className="h-4 w-4 text-[var(--mr-text-secondary)]" />
+                                <h3 className="text-sm font-semibold text-[var(--mr-text-primary)]">
+                                  État Git local
+                                </h3>
+                                {activeProject.localGit && (
+                                  <span className="font-mono text-xs tabular-nums text-[var(--mr-text-tertiary)]">
+                                    {activeProject.localGit.branch ||
+                                      activeProject.gitBranch ||
+                                      'HEAD'}
+                                  </span>
+                                )}
+                              </div>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                loading={consoleRunning}
+                                iconLeading={<RefreshCw className="h-3 w-3" />}
+                                onClick={() => onRefreshGitStatus(activeProject)}
+                              >
+                                Actualiser
+                              </Button>
+                            </div>
+
+                            {activeProject.localGit ? (
+                              <div className="space-y-2.5">
+                                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                                  <span
+                                    className={
+                                      activeProject.localGit.dirtyCount > 0
+                                        ? 'font-medium text-amber-600 dark:text-amber-400'
+                                        : 'text-emerald-600 dark:text-emerald-400'
+                                    }
+                                  >
+                                    {activeProject.localGit.dirtyCount > 0
+                                      ? `${activeProject.localGit.dirtyCount} fichier${activeProject.localGit.dirtyCount > 1 ? 's' : ''} modifié${activeProject.localGit.dirtyCount > 1 ? 's' : ''}`
+                                      : 'Arbre de travail propre'}
+                                  </span>
+                                  <span aria-hidden="true" className="text-[var(--mr-text-tertiary)]">
+                                    ·
+                                  </span>
+                                  <span className="font-mono tabular-nums text-[var(--mr-text-secondary)]">
+                                    +{activeProject.localGit.ahead} / -{activeProject.localGit.behind}
+                                  </span>
+                                  <span aria-hidden="true" className="text-[var(--mr-text-tertiary)]">
+                                    ·
+                                  </span>
+                                  <span className="text-[var(--mr-text-tertiary)]">
+                                    {formatRelativeDate(activeProject.localGit.checkedAt)}
+                                  </span>
+                                </div>
+
+                                {activeProject.localGit.lastCommitHash && (
+                                  <p className="truncate text-xs text-[var(--mr-text-secondary)]">
+                                    <span className="font-mono text-[var(--mr-text-tertiary)]">
+                                      {activeProject.localGit.lastCommitHash}
+                                    </span>{' '}
+                                    {activeProject.localGit.lastCommitSubject}
+                                  </p>
+                                )}
+
+                                {activeProject.localGit.modifiedFiles &&
+                                  activeProject.localGit.modifiedFiles.length > 0 && (
+                                    <pre className="max-h-24 overflow-y-auto rounded-md border border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)]/60 px-2.5 py-2 font-mono text-[11px] text-[var(--mr-text-secondary)]">
+                                      {activeProject.localGit.modifiedFiles.slice(0, 8).join('\n')}
+                                      {activeProject.localGit.modifiedFiles.length > 8
+                                        ? `\n… +${activeProject.localGit.modifiedFiles.length - 8} autres`
+                                        : ''}
+                                    </pre>
+                                  )}
+                              </div>
+                            ) : (
+                              <p className="text-xs text-[var(--mr-text-tertiary)]">
+                                Lance Actualiser, Fetch ou Pull pour inspecter le dépôt local en direct dans la console.
+                              </p>
+                            )}
+
+                            <div className="flex flex-wrap items-center gap-2 border-t border-[var(--mr-border-subtle)] pt-3">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={consoleRunning}
+                                onClick={() => onGitAction(activeProject, 'fetch')}
+                              >
+                                git fetch
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={consoleRunning}
+                                onClick={() => onGitAction(activeProject, 'pull')}
+                              >
+                                git pull
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                iconLeading={<Code2 className="h-3.5 w-3.5" />}
+                                onClick={() => onOpenLocalTool(activeProject, 'vscode')}
+                              >
+                                VS Code
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                iconLeading={<FolderOpen className="h-3.5 w-3.5" />}
+                                onClick={() => onOpenLocalTool(activeProject, 'terminal')}
+                              >
+                                Terminal
+                              </Button>
+                            </div>
+                          </Card>
+                        )}
+                      </div>
+
+                      {/* Right Column: Project Info & Notes */}
+                      <div className="xl:col-span-5">
+                        <Card padding="md">
+                          <form onSubmit={handleSaveDetails} className="space-y-3.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <h3 className="text-sm font-semibold text-[var(--mr-text-primary)]">
+                                Informations &amp; Notes
+                              </h3>
+                              {detailsDirty && (
+                                <Button type="submit" size="sm" variant="primary">
+                                  Enregistrer
+                                </Button>
+                              )}
+                            </div>
+
+                            <Input
+                              label="Résumé"
+                              size="sm"
+                              value={editSummary}
+                              onChange={(e) => setEditSummary(e.target.value)}
+                              placeholder="Description courte du projet"
+                            />
+
+                            <Input
+                              label="URL publique"
+                              size="sm"
+                              value={editHomepage}
+                              onChange={(e) => setEditHomepage(e.target.value)}
+                              placeholder="https://…"
+                            />
+
+                            <Input
+                              label="Paquet npm"
+                              size="sm"
+                              value={editNpmPackage}
+                              onChange={(e) => setEditNpmPackage(e.target.value)}
+                              placeholder="@monority/ui"
+                            />
+
+                            <Input
+                              label="Dossier local (PC)"
+                              size="sm"
+                              value={editLocalPath}
+                              onChange={(e) => setEditLocalPath(e.target.value)}
+                              placeholder="C:\Dev\mon-projet"
+                            />
+
+                            <Textarea
+                              label="Notes personnelles"
+                              rows={3}
+                              value={editNotes}
+                              onChange={(e) => setEditNotes(e.target.value)}
+                              placeholder="Commandes spécifiques, rappels de déploiement…"
+                            />
+                          </form>
+                        </Card>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 2: DÉPENDANCES & CVE */}
+                {activeTab === 'dependencies' && (
+                  <div className="space-y-3.5">
+                    <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <div className="w-48">
+                          <SearchField
+                            size="sm"
+                            clearable
+                            value={depSearch}
+                            onChange={(e) => setDepSearch(e.target.value)}
+                            onClear={() => setDepSearch('')}
+                            placeholder="Filtrer un paquet…"
+                          />
+                        </div>
+                        <SegmentedControl
+                          size="sm"
+                          value={depFilter}
+                          onValueChange={(v) => setDepFilter(v as DepFilter)}
+                          options={[
+                            { value: 'all', label: `Toutes (${projectDeps.length})` },
+                            { value: 'outdated', label: `MAJ (${outdatedDepsCount})` },
+                            { value: 'cve', label: `CVE (${totalVulns})` },
+                          ]}
+                        />
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {projectDeps.length > 0 && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            loading={isAuditing}
+                            iconLeading={<ShieldAlert className="h-3.5 w-3.5" />}
+                            onClick={() => onAuditCveOne(activeProject.id)}
+                          >
+                            Scanner CVE
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          loading={isAuditing}
+                          iconLeading={<RefreshCw className="h-3.5 w-3.5" />}
+                          onClick={() => onAuditDepsOne(activeProject.id)}
+                        >
+                          Auditer
+                        </Button>
+                      </div>
+                    </div>
+
+                    <Card padding="none" className="overflow-hidden">
+                      {projectDeps.length === 0 ? (
+                        <div className="p-8">
+                          <EmptyState
+                            icon={<ShieldAlert className="h-6 w-6 text-[var(--mr-text-tertiary)]" />}
+                            title="Aucune dépendance analysée"
+                            description="Lance un audit depuis GitHub (package.json / Cargo.toml) ou scanne le dossier local du projet."
+                            action={
+                              <div className="flex flex-wrap justify-center gap-2">
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => onOpenLocalScanner(activeProject.id)}
+                                >
+                                  Scanner le dossier PC
+                                </Button>
+                                {activeProject.repo && (
+                                  <Button
+                                    size="sm"
+                                    variant="primary"
+                                    loading={isAuditing}
+                                    onClick={() => onAuditDepsOne(activeProject.id)}
+                                  >
+                                    Auditer depuis GitHub
+                                  </Button>
+                                )}
+                              </div>
+                            }
+                          />
+                        </div>
+                      ) : filteredDeps.length === 0 ? (
+                        <p className="px-5 py-8 text-center text-xs text-[var(--mr-text-secondary)]">
+                          Aucun paquet ne correspond à ce filtre.
+                        </p>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left text-xs">
+                            <thead className="border-b border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)]/50 text-[var(--mr-text-secondary)]">
+                              <tr>
+                                <th className="px-4 py-2.5 font-medium">Paquet</th>
+                                <th className="px-3 py-2.5 font-medium">Installée</th>
+                                <th className="px-3 py-2.5 font-medium">Dernière</th>
+                                <th className="px-4 py-2.5 text-right font-medium">Statut</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[var(--mr-border-subtle)]">
+                              {filteredDeps.map((dep) => {
+                                const vulns = dep.vulnerabilities ?? [];
+                                const isMajor = dep.updateKind === 'major';
+                                const isOutdated =
+                                  dep.updateKind === 'major' ||
+                                  dep.updateKind === 'minor' ||
+                                  dep.updateKind === 'patch';
+                                return (
+                                  <tr key={`${dep.section}-${dep.name}`} className="align-top">
+                                    <td className="px-4 py-2.5">
+                                      <p className="font-mono text-xs font-medium text-[var(--mr-text-primary)]">
+                                        {dep.name}
+                                      </p>
+                                      <p className="mt-0.5 text-[11px] text-[var(--mr-text-tertiary)]">
+                                        {dep.ecosystem ?? 'npm'} ·{' '}
+                                        {dep.section === 'devDependencies' ? 'dev' : 'prod'}
+                                      </p>
+                                      {vulns.length > 0 && (
+                                        <div className="mt-1.5 space-y-1">
+                                          {vulns.map((v) => {
+                                            const safeUrl = safeExternalUrl(v.url);
+                                            return (
+                                              <p
+                                                key={v.id}
+                                                className="text-[11px] text-[var(--mr-text-secondary)]"
+                                              >
+                                                {safeUrl ? (
+                                                  <a
+                                                    href={safeUrl}
+                                                    target="_blank"
+                                                    rel="noreferrer"
+                                                    className="font-mono font-medium text-red-600 underline-offset-2 hover:underline dark:text-red-400"
+                                                  >
+                                                    {v.id}
+                                                  </a>
+                                                ) : (
+                                                  <span className="font-mono font-medium text-red-600 dark:text-red-400">
+                                                    {v.id}
+                                                  </span>
+                                                )}
+                                                {' · '}
+                                                {v.summary}
+                                                {v.fixedVersion
+                                                  ? ` (corrigé en ${v.fixedVersion})`
+                                                  : ''}
+                                              </p>
+                                            );
+                                          })}
+                                        </div>
+                                      )}
+                                    </td>
+                                    <td className="px-3 py-2.5 font-mono tabular-nums text-[var(--mr-text-secondary)]">
+                                      {dep.currentClean || dep.currentSpec}
+                                    </td>
+                                    <td className="px-3 py-2.5 font-mono tabular-nums text-[var(--mr-text-primary)]">
+                                      {dep.latestVersion ?? '—'}
+                                    </td>
+                                    <td className="px-4 py-2.5 text-right">
+                                      {vulns.length > 0 ? (
+                                        <Badge size="sm" variant="subtle" tone="danger">
+                                          {vulns.length} CVE
+                                        </Badge>
+                                      ) : isOutdated ? (
+                                        <Badge
+                                          size="sm"
+                                          variant="subtle"
+                                          tone={isMajor ? 'warning' : 'info'}
+                                        >
+                                          MAJ {dep.updateKind}
+                                        </Badge>
+                                      ) : (
+                                        <span className="text-[var(--mr-text-tertiary)]">
+                                          À jour
+                                        </span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </Card>
+                  </div>
+                )}
+
+                {/* TAB 3: VARIABLES .ENV DU PROJET */}
+                {activeTab === 'env' && (
+                  <div className="space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
+                      <p className="text-xs text-[var(--mr-text-secondary)]">
+                        {projectEnvVars.length} variable{projectEnvVars.length > 1 ? 's' : ''} chiffrée
+                        {projectEnvVars.length > 1 ? 's' : ''} AES-256-GCM
+                        {missingProjectEnvCount > 0 &&
+                          ` · ${missingProjectEnvCount} requise${missingProjectEnvCount > 1 ? 's' : ''} manquante${missingProjectEnvCount > 1 ? 's' : ''}`}
+                      </p>
+                      <div className="flex items-center gap-2">
+                        {activeProject.repo && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => onPullEnvTemplateOne(activeProject.id)}
+                          >
+                            Importer .env.example
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          iconLeading={<Plus className="h-3.5 w-3.5" />}
+                          onClick={() => setEnvModalOpen(true)}
+                        >
+                          Ajouter
+                        </Button>
+                      </div>
+                    </div>
+
+                    <Card padding="none" className="overflow-hidden">
+                      {projectEnvVars.length === 0 ? (
+                        <div className="p-8">
+                          <EmptyState
+                            icon={<KeyRound className="h-6 w-6 text-[var(--mr-text-tertiary)]" />}
+                            title="Aucune variable .env"
+                            description="Ajoute une clé manuellement, importe .env.example depuis GitHub ou scanne le dossier local."
+                            action={
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                iconLeading={<Plus className="h-3.5 w-3.5" />}
+                                onClick={() => setEnvModalOpen(true)}
+                              >
+                                Ajouter une variable
+                              </Button>
+                            }
+                          />
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-[var(--mr-border-subtle)]">
+                          {projectEnvVars.map((entry) => {
+                            const revealed = revealedEnvIds.has(entry.id) || !entry.isSecret;
+                            return (
+                              <div
+                                key={entry.id}
+                                className="flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                              >
+                                <div className="min-w-0 sm:w-48">
+                                  <div className="flex items-center gap-2">
+                                    <span className="truncate font-mono text-xs font-semibold text-[var(--mr-text-primary)]">
+                                      {entry.key}
+                                    </span>
+                                    {entry.required && !entry.configured && (
+                                      <Badge size="sm" variant="subtle" tone="danger">
+                                        Manquante
+                                      </Badge>
+                                    )}
+                                  </div>
+                                  <p className="mt-0.5 text-[11px] text-[var(--mr-text-tertiary)]">
+                                    {entry.scope}
+                                    {entry.note ? ` · ${entry.note}` : ''}
+                                  </p>
+                                </div>
+
+                                <div className="flex flex-1 items-center gap-1.5">
+                                  <div className="flex-1">
+                                    <Input
+                                      size="sm"
+                                      type={revealed ? 'text' : 'password'}
+                                      value={entry.value}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        onSetEnvVars(
+                                          envVars.map((item) =>
+                                            item.id === entry.id
+                                              ? {
+                                                  ...item,
+                                                  value: val,
+                                                  configured: val.trim().length > 0,
+                                                  updatedAt: new Date().toISOString(),
+                                                }
+                                              : item
+                                          )
+                                        );
+                                      }}
+                                      placeholder={entry.required ? 'Valeur requise…' : 'Optionnel…'}
+                                      className="font-mono text-xs"
+                                    />
+                                  </div>
+
+                                  {entry.isSecret && (
+                                    <Tooltip content={revealed ? 'Masquer' : 'Afficher'}>
+                                      <IconButton
+                                        label={revealed ? 'Masquer' : 'Afficher'}
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={() => toggleRevealEnv(entry.id)}
+                                      >
+                                        {revealed ? (
+                                          <EyeOff className="h-3.5 w-3.5" />
+                                        ) : (
+                                          <Eye className="h-3.5 w-3.5" />
+                                        )}
+                                      </IconButton>
+                                    </Tooltip>
+                                  )}
+
+                                  {entry.value && (
+                                    <CopyButton value={entry.value} size="sm" variant="ghost" />
+                                  )}
+
+                                  <Tooltip content="Supprimer">
+                                    <IconButton
+                                      label="Supprimer cette variable"
+                                      size="sm"
+                                      variant="ghost"
+                                      tone="danger"
+                                      onClick={() =>
+                                        onSetEnvVars(envVars.filter((item) => item.id !== entry.id))
+                                      }
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </IconButton>
+                                  </Tooltip>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </Card>
+                  </div>
+                )}
+
+                {/* TAB 4: DOCS & RELEASES */}
+                {activeTab === 'docs' && (
+                  <div className="space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
+                      <SegmentedControl
+                        size="sm"
+                        value={docKind}
+                        onValueChange={(v) => {
+                          setDocKind(v as DocKind);
+                          setDocEditing(false);
+                        }}
+                        options={[
+                          { value: 'readme', label: activeProject.docPath || 'README.md' },
+                          { value: 'releases', label: `Releases (${projectReleases.length})` },
+                          {
+                            value: 'license',
+                            label: `Licence (${activeProject.licenseSpdx || 'LICENSE'})`,
+                          },
+                        ]}
+                      />
+                      {docKind !== 'releases' && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setDocEditing((prev) => !prev)}
+                        >
+                          {docEditing ? 'Aperçu' : 'Modifier'}
+                        </Button>
+                      )}
+                    </div>
+
+                    {docKind === 'releases' ? (
+                      <Card padding="none" className="divide-y divide-[var(--mr-border-subtle)] overflow-hidden">
+                        {projectReleases.length === 0 ? (
+                          <div className="p-8">
+                            <EmptyState
+                              icon={<Tag className="h-6 w-6 text-[var(--mr-text-tertiary)]" />}
+                              title="Aucune release enregistrée"
+                              description="Lance une synchronisation pour récupérer les releases et tags GitHub de ce dépôt."
+                              action={
+                                activeProject.repo ? (
+                                  <Button
+                                    size="sm"
+                                    variant="primary"
+                                    loading={isSyncing}
+                                    onClick={() => onSyncOne(activeProject.id)}
+                                  >
+                                    Synchroniser GitHub
+                                  </Button>
+                                ) : undefined
+                              }
+                            />
+                          </div>
+                        ) : (
+                          projectReleases.map((rel) => {
+                            const relUrl = safeExternalUrl(rel.htmlUrl);
+                            return (
+                              <div key={rel.id} className="space-y-2 px-5 py-4">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="font-mono text-xs font-semibold text-[var(--mr-text-primary)]">
+                                      {rel.tag}
+                                    </span>
+                                    {rel.title && rel.title !== rel.tag && (
+                                      <span className="text-xs font-medium text-[var(--mr-text-secondary)]">
+                                        {rel.title}
+                                      </span>
+                                    )}
+                                    {rel.prerelease && (
+                                      <Badge size="sm" variant="subtle" tone="warning">
+                                        Pre-release
+                                      </Badge>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-2 text-xs text-[var(--mr-text-tertiary)]">
+                                    <span className="tabular-nums">
+                                      {formatRelativeDate(rel.publishedAt)}
+                                    </span>
+                                    {relUrl && (
+                                      <a
+                                        href={relUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="inline-flex items-center gap-1 text-[var(--mr-text-secondary)] hover:text-[var(--mr-text-primary)]"
+                                      >
+                                        GitHub <ExternalLink className="h-3 w-3" />
+                                      </a>
+                                    )}
+                                  </div>
+                                </div>
+                                {rel.body && (
+                                  <div className="text-xs text-[var(--mr-text-secondary)]">
+                                    <MarkdownView content={rel.body} />
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })
+                        )}
+                      </Card>
+                    ) : (
+                      <Card padding="lg">
+                        {docEditing ? (
+                          <Textarea
+                            rows={16}
+                            value={
+                              docKind === 'readme'
+                                ? activeProject.docMarkdown
+                                : activeProject.licenseText
+                            }
+                            onChange={(e) =>
+                              onUpdateProject(
+                                activeProject.id,
+                                docKind === 'readme'
+                                  ? { docMarkdown: e.target.value }
+                                  : { licenseText: e.target.value }
+                              )
+                            }
+                            className="font-mono text-xs"
+                          />
+                        ) : docKind === 'readme' ? (
+                          <MarkdownView
+                            content={activeProject.docMarkdown || '_Aucun README synchronisé._'}
+                          />
+                        ) : (
+                          <pre className="whitespace-pre-wrap font-mono text-xs leading-relaxed text-[var(--mr-text-secondary)]">
+                            {activeProject.licenseText || 'Aucun texte de licence enregistré.'}
+                          </pre>
+                        )}
+                      </Card>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* Add project .env Modal */}
+      {activeProject && (
         <Modal
           open={envModalOpen}
           onOpenChange={(next) => {
             if (!next) setEnvModalOpen(false);
           }}
           onClose={() => setEnvModalOpen(false)}
-          title={`Ajouter une variable · ${openProject.name}`}
+          title={`Ajouter une variable · ${activeProject.name}`}
           description="Stockée localement et chiffrée en AES-256-GCM."
         >
           <form onSubmit={handleAddProjectEnv} className="space-y-4">
@@ -1512,15 +1996,17 @@ export function ProjectsView({
             </div>
           </form>
         </Modal>
+      )}
 
-        {/* Confirm delete project Modal */}
+      {/* Confirm delete project Modal */}
+      {activeProject && (
         <Modal
           open={confirmDeleteOpen}
           onOpenChange={(next) => {
             if (!next) setConfirmDeleteOpen(false);
           }}
           onClose={() => setConfirmDeleteOpen(false)}
-          title={`Retirer ${openProject.name} ?`}
+          title={`Retirer ${activeProject.name} ?`}
           description="Le projet et ses variables .env associées seront retirés du hub. Tes fichiers locaux et dépôts GitHub ne sont jamais modifiés."
         >
           <div className="flex justify-end gap-2 pt-2">
@@ -1536,508 +2022,27 @@ export function ProjectsView({
               variant="danger"
               onClick={() => {
                 setConfirmDeleteOpen(false);
-                onDeleteProject(openProject.id);
+                onDeleteProject(activeProject.id);
               }}
             >
               Retirer du hub
             </Button>
           </div>
         </Modal>
-      </div>
-    );
-  }
-
-  // =========================================================================
-  // PROJECTS LIST VIEW (AIRY TABLE + MODAL CREATION)
-  // =========================================================================
-  return (
-    <div className="space-y-5">
-      <PageHeader size="sm">
-        <PageHeaderMain>
-          <PageHeaderTitle>Projets</PageHeaderTitle>
-          <PageHeaderDescription>
-            {projects.length} projet{projects.length > 1 ? 's' : ''}
-            {counts.drift > 0 ? ` · ${counts.drift} écart(s) PC/GitHub` : ''}
-            {counts.cve > 0 ? ` · ${counts.cve} avec CVE` : ''}
-          </PageHeaderDescription>
-        </PageHeaderMain>
-
-        <PageHeaderActions>
-          <Button
-            size="sm"
-            variant="outline"
-            loading={scanningWorkspace}
-            iconLeading={<FolderSearch className="h-3.5 w-3.5" />}
-            onClick={hasWorkspacePath ? onQuickScanWorkspace : () => onOpenLocalScanner()}
-          >
-            Scanner PC
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            loading={syncingAll}
-            iconLeading={<RefreshCw className="h-3.5 w-3.5" />}
-            onClick={onSyncAll}
-          >
-            Tout sync
-          </Button>
-          <Button
-            size="sm"
-            variant="primary"
-            iconLeading={<Plus className="h-3.5 w-3.5" />}
-            onClick={() => setAddModalOpen(true)}
-          >
-            Ajouter
-          </Button>
-        </PageHeaderActions>
-      </PageHeader>
-
-      {duplicatePairs.length > 0 && (
-        <Callout
-          size="sm"
-          tone="info"
-          title={`${duplicatePairs.length} doublon${duplicatePairs.length > 1 ? 's' : ''} PC / GitHub détecté${duplicatePairs.length > 1 ? 's' : ''}`}
-          description="Un projet scanné sur ton PC correspond déjà à un dépôt GitHub suivi."
-          actionLabel="Fusionner automatiquement"
-          onAction={() => onMergeDuplicatePairs(duplicatePairs)}
-        />
       )}
-
-      {/* Clean single-row filter bar */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="w-64">
-            <SearchField
-              size="sm"
-              clearable
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onClear={() => setSearch('')}
-              placeholder="Rechercher un projet…"
-            />
-          </div>
-          <SegmentedControl
-            size="sm"
-            value={listFilter}
-            onValueChange={(v) => setListFilter(v as ListFilter)}
-            options={[
-              { value: 'all', label: `Tous (${projects.length})` },
-              { value: 'attention', label: `À vérifier (${counts.attention})` },
-              { value: 'drift', label: `Écarts PC (${counts.drift})` },
-              { value: 'cve', label: `CVE (${counts.cve})` },
-            ]}
-          />
-        </div>
-
-        <Button
-          size="sm"
-          variant="ghost"
-          loading={auditingAll}
-          iconLeading={<ShieldAlert className="h-3.5 w-3.5" />}
-          onClick={onAuditAllDeps}
-        >
-          Auditer toutes les déps
-        </Button>
-      </div>
-
-      {/* Multi-select Batch Action Bar */}
-      {selectedIds.size > 0 && (
-        <Card
-          padding="sm"
-          className="flex flex-wrap items-center justify-between gap-3 border-[var(--mr-accent-solid)]/35 bg-[var(--mr-bg-sunken)]/65"
-        >
-          <span className="text-xs font-medium text-[var(--mr-text-primary)]">
-            <span className="font-mono tabular-nums">{selectedIds.size}</span> projet
-            {selectedIds.size > 1 ? 's' : ''} sélectionné{selectedIds.size > 1 ? 's' : ''}
-          </span>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant="primary"
-              iconLeading={<RefreshCw className="h-3.5 w-3.5" />}
-              onClick={() => {
-                const ids = Array.from(selectedIds);
-                onSyncBatch(ids, 'full');
-              }}
-            >
-              Tout synchroniser
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => onSyncBatch(Array.from(selectedIds), 'sync')}
-            >
-              GitHub seul
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              iconLeading={<ShieldAlert className="h-3.5 w-3.5" />}
-              onClick={() => onSyncBatch(Array.from(selectedIds), 'deps')}
-            >
-              Auditer déps
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => setSelectedIds(new Set())}
-            >
-              Effacer sélection
-            </Button>
-          </div>
-        </Card>
-      )}
-
-      {/* Airy Projects Table */}
-      <Card padding="none" className="overflow-hidden">
-        {filteredProjects.length === 0 ? (
-          <div className="p-10">
-            <EmptyState
-              icon={<FolderGit2 className="h-6 w-6 text-[var(--mr-text-tertiary)]" />}
-              title={projects.length === 0 ? 'Aucun projet suivi' : 'Aucun projet correspondant'}
-              description={
-                projects.length === 0
-                  ? 'Ajoute un dépôt GitHub ou scanne un dossier de ton PC pour commencer.'
-                  : 'Modifie ton filtre ou ta recherche pour afficher d’autres projets.'
-              }
-              action={
-                projects.length === 0 ? (
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    iconLeading={<Plus className="h-3.5 w-3.5" />}
-                    onClick={() => setAddModalOpen(true)}
-                  >
-                    Ajouter un projet
-                  </Button>
-                ) : undefined
-              }
-            />
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)]/45 text-[var(--mr-text-secondary)]">
-                <tr>
-                  <th className="w-10 py-3 pl-4 pr-1">
-                    <Checkbox
-                      size="sm"
-                      aria-label="Sélectionner tous les projets visibles"
-                      checked={
-                        filteredProjects.length > 0 &&
-                        filteredProjects.every(({ project }) => selectedIds.has(project.id))
-                      }
-                      onChange={(e) => {
-                        if (e.target.checked) {
-                          setSelectedIds(new Set(filteredProjects.map((x) => x.project.id)));
-                        } else {
-                          setSelectedIds(new Set());
-                        }
-                      }}
-                    />
-                  </th>
-                  <th className="px-3 py-3 font-medium">Projet</th>
-                  <th className="px-4 py-3 font-medium">PC / GitHub</th>
-                  <th className="px-4 py-3 font-medium">État</th>
-                  <th className="px-5 py-3 text-right font-medium">Actions & synchro</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--mr-border-subtle)]">
-                {filteredProjects.map(({ project, health, pcDiff }) => {
-                  const hasDrift = pcDiff.status === 'pc_behind' || pcDiff.status === 'pc_ahead';
-                  const isRowSyncing = syncingIds.has(project.id) || auditingIds.has(project.id);
-                  const isChecked = selectedIds.has(project.id);
-                  return (
-                    <tr
-                      key={project.id}
-                      onClick={() => onOpenProject(project.id, 'overview')}
-                      className={`group cursor-pointer transition-colors hover:bg-[var(--mr-bg-sunken)]/50 ${
-                        isChecked ? 'bg-[var(--mr-bg-sunken)]/35' : ''
-                      }`}
-                    >
-                      <td
-                        className="py-3.5 pl-4 pr-1"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <Checkbox
-                          size="sm"
-                          aria-label={`Sélectionner ${project.name}`}
-                          checked={isChecked}
-                          onChange={(e) => {
-                            setSelectedIds((prev) => {
-                              const next = new Set(prev);
-                              if (e.target.checked) next.add(project.id);
-                              else next.delete(project.id);
-                              return next;
-                            });
-                          }}
-                        />
-                      </td>
-                      <td className="px-3 py-3.5">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-medium text-[var(--mr-text-primary)]">
-                            {project.name}
-                          </span>
-                          {project.isPrivate && (
-                            <Lock
-                              className="h-3 w-3 text-[var(--mr-text-tertiary)]"
-                              aria-label="Dépôt privé"
-                            />
-                          )}
-                          {project.pinned && (
-                            <Pin
-                              className="h-3 w-3 text-[var(--mr-accent-solid)]"
-                              aria-label="Épinglé"
-                            />
-                          )}
-                        </div>
-                        <p className="mt-0.5 truncate font-mono text-[11px] text-[var(--mr-text-tertiary)]">
-                          {project.repo || project.localPath || 'Local'}
-                          {project.gitBranch ? ` · ${project.gitBranch}` : ''}
-                          {project.localGit && project.localGit.dirtyCount > 0
-                            ? ` · ${project.localGit.dirtyCount} mod.`
-                            : ''}
-                        </p>
-                      </td>
-
-                      <td className="px-4 py-3.5">
-                        <p className="font-mono tabular-nums text-[var(--mr-text-primary)]">
-                          {pcDiff.localVersion ?? '—'} / {pcDiff.githubVersion ?? '—'}
-                        </p>
-                        {hasDrift && (
-                          <p className="mt-0.5 text-[11px] text-[var(--mr-text-secondary)]">
-                            {pcDiff.label}
-                          </p>
-                        )}
-                      </td>
-
-                      <td className="px-4 py-3.5">
-                        {health.vulnCount > 0 ? (
-                          <Badge size="sm" variant="subtle" tone="danger">
-                            {health.vulnCount} CVE
-                          </Badge>
-                        ) : health.status === 'attention' ? (
-                          <Badge size="sm" variant="subtle" tone="warning">
-                            À vérifier
-                          </Badge>
-                        ) : health.status === 'update_available' ? (
-                          <Badge size="sm" variant="subtle" tone="info">
-                            MAJ dispo
-                          </Badge>
-                        ) : health.status === 'up_to_date' ? (
-                          <span className="inline-flex items-center gap-1.5 text-[var(--mr-text-secondary)]">
-                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                            À jour
-                          </span>
-                        ) : (
-                          <span className="text-[var(--mr-text-tertiary)]">Non vérifié</span>
-                        )}
-                      </td>
-
-                      <td
-                        className="px-5 py-3.5 text-right"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="inline-flex items-center justify-end gap-1">
-                          <span className="mr-1.5 font-mono tabular-nums text-[var(--mr-text-tertiary)]">
-                            {formatRelativeDate(project.lastSyncedAt)}
-                          </span>
-                          <Tooltip content="Tout synchroniser (console live)">
-                            <IconButton
-                              size="sm"
-                              variant="ghost"
-                              loading={isRowSyncing}
-                              label={`Synchroniser ${project.name}`}
-                              onClick={() => onFullSyncOne(project.id)}
-                            >
-                              <RefreshCw className="h-3.5 w-3.5" />
-                            </IconButton>
-                          </Tooltip>
-                          <Tooltip content="Ouvrir la console sur ce projet">
-                            <IconButton
-                              size="sm"
-                              variant="ghost"
-                              label={`Console ${project.name}`}
-                              onClick={() => onOpenConsole(project.id)}
-                            >
-                              <Terminal className="h-3.5 w-3.5" />
-                            </IconButton>
-                          </Tooltip>
-                          {project.localPath && (
-                            <Tooltip content="Ouvrir dans VS Code">
-                              <IconButton
-                                size="sm"
-                                variant="ghost"
-                                label={`Ouvrir ${project.name} dans VS Code`}
-                                onClick={() => onOpenLocalTool(project, 'vscode')}
-                              >
-                                <Code2 className="h-3.5 w-3.5" />
-                              </IconButton>
-                            </Tooltip>
-                          )}
-                          <IconButton
-                            size="sm"
-                            variant="ghost"
-                            label={`Ouvrir la fiche ${project.name}`}
-                            onClick={() => onOpenProject(project.id, 'overview')}
-                            className="opacity-60 group-hover:opacity-100"
-                          >
-                            <ArrowRight className="h-3.5 w-3.5" />
-                          </IconButton>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
 
       {/* Add Project Modal */}
-      <Modal
+      <ProjectAddModal
         open={addModalOpen}
-        onOpenChange={(next) => {
-          if (!next) setAddModalOpen(false);
-        }}
+        owner={owner}
+        addingRepo={addingRepo}
+        scanningAccount={scanningAccount}
+        githubStatus={githubStatus}
         onClose={() => setAddModalOpen(false)}
-        title="Ajouter un projet"
-        description="Importe un dépôt GitHub (public ou privé), scanne ton compte ou crée une entrée locale."
-      >
-        <div className="space-y-5">
-          <SegmentedControl
-            size="sm"
-            value={addMode}
-            onValueChange={(v) => setAddMode(v as 'github' | 'manual')}
-            options={[
-              { value: 'github', label: 'Dépôt GitHub' },
-              { value: 'manual', label: 'Projet local' },
-            ]}
-          />
-
-          {addMode === 'github' ? (
-            <div className="space-y-4">
-              <form onSubmit={(e) => void handleSubmitGitHubRepo(e)} className="space-y-3.5">
-                <Input
-                  label="Dépôt ou URL GitHub"
-                  size="sm"
-                  required
-                  value={repoInput}
-                  onChange={(e) => setRepoInput(e.target.value)}
-                  placeholder="monority/mon-depot ou https://github.com/…"
-                />
-                <Select
-                  label="Type"
-                  size="sm"
-                  value={repoCategory}
-                  onChange={(e) => setRepoCategory(e.target.value as ItemCategory)}
-                  options={CATEGORY_OPTIONS}
-                />
-                <div className="flex justify-end gap-2 pt-1">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setAddModalOpen(false)}
-                  >
-                    Annuler
-                  </Button>
-                  <Button type="submit" size="sm" variant="primary" loading={addingRepo}>
-                    Importer le dépôt
-                  </Button>
-                </div>
-              </form>
-
-              <div className="flex items-center justify-between gap-3 border-t border-[var(--mr-border-subtle)] pt-4">
-                <div className="min-w-0">
-                  <p className="text-xs font-medium text-[var(--mr-text-primary)]">
-                    Importer tous les dépôts de @{owner || 'monority'}
-                  </p>
-                  <p className="text-[11px] text-[var(--mr-text-tertiary)]">
-                    {githubStatus?.valid
-                      ? 'Publics et privés inclus'
-                      : 'Dépôts publics · connecte GitHub pour les privés'}
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  loading={scanningAccount}
-                  iconLeading={<Github className="h-3.5 w-3.5" />}
-                  onClick={() => {
-                    onScanAccount();
-                    setAddModalOpen(false);
-                  }}
-                >
-                  Scanner le compte
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <form onSubmit={handleSubmitManual} className="space-y-3.5">
-              <Input
-                label="Nom du projet"
-                size="sm"
-                required
-                value={manualName}
-                onChange={(e) => setManualName(e.target.value)}
-                placeholder="Ex. Monority Desktop"
-              />
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Select
-                  label="Type"
-                  size="sm"
-                  value={manualCategory}
-                  onChange={(e) => setManualCategory(e.target.value as ItemCategory)}
-                  options={CATEGORY_OPTIONS}
-                />
-                <Input
-                  label="Version locale"
-                  size="sm"
-                  value={manualVersion}
-                  onChange={(e) => setManualVersion(e.target.value)}
-                  placeholder="v1.0.0"
-                />
-              </div>
-              <Input
-                label="Dossier local (optionnel)"
-                size="sm"
-                value={manualLocalPath}
-                onChange={(e) => setManualLocalPath(e.target.value)}
-                placeholder="C:\Dev\mon-projet"
-              />
-              <Input
-                label="URL publique (optionnel)"
-                size="sm"
-                value={manualHomepage}
-                onChange={(e) => setManualHomepage(e.target.value)}
-                placeholder="https://…"
-              />
-              <Input
-                label="Résumé (optionnel)"
-                size="sm"
-                value={manualSummary}
-                onChange={(e) => setManualSummary(e.target.value)}
-                placeholder="Description courte…"
-              />
-              <div className="flex justify-end gap-2 pt-1">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setAddModalOpen(false)}
-                >
-                  Annuler
-                </Button>
-                <Button type="submit" size="sm" variant="primary">
-                  Créer le projet
-                </Button>
-              </div>
-            </form>
-          )}
-        </div>
-      </Modal>
+        onAddGitHubRepo={onAddGitHubRepo}
+        onAddManualProject={onAddManualProject}
+        onScanAccount={onScanAccount}
+      />
     </div>
   );
 }

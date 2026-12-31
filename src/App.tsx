@@ -28,6 +28,7 @@ import { StatusDot } from '@monority/ui/status-dot';
 import { Tooltip } from '@monority/ui/tooltip';
 import { AuthGate } from './components/AuthGate';
 import { CommandPalette } from './components/CommandPalette';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { GitHubAuthModal } from './components/GitHubAuthModal';
 import { LocalScanModal } from './components/LocalScanModal';
 import { TerminalDrawer } from './components/TerminalDrawer';
@@ -128,14 +129,18 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [consoleState.toggleDrawer]);
 
-  // Keep openProjectId valid if a project is deleted or merged
+  // Keep activeProject resolved for Master-Detail Projects view (defaults to selected or first project)
   const activeProject =
-    openProjectId ? ws.projects.find((p) => p.id === openProjectId) ?? null : null;
+    (openProjectId ? ws.projects.find((p) => p.id === openProjectId) : null) ??
+    (ws.selectedProjectId ? ws.projects.find((p) => p.id === ws.selectedProjectId) : null) ??
+    ws.projects[0] ??
+    null;
 
   const handleNavigate = (section: ActiveSection) => {
     setActiveSection(section);
-    if (section === 'projects') {
-      setOpenProjectId(null);
+    if (section === 'projects' && !openProjectId) {
+      const nextId = ws.selectedProjectId ?? ws.projects[0]?.id ?? null;
+      if (nextId) setOpenProjectId(nextId);
     }
     setMobileNavOpen(false);
   };
@@ -310,7 +315,7 @@ export function App() {
               Épinglés
             </p>
             {ws.pinnedProjects.map((p) => {
-              const isSelected = activeSection === 'projects' && openProjectId === p.id;
+              const isSelected = activeSection === 'projects' && activeProject?.id === p.id;
               return (
                 <button
                   key={p.id}
@@ -544,7 +549,11 @@ export function App() {
           <SidebarLayout.Content className="p-0">
             {/* Inline feedback bar */}
             {ws.feedback && (
-              <div className="mx-auto w-full max-w-[1160px] px-4 pt-4 sm:px-6">
+              <div
+                className={`mx-auto w-full px-4 pt-4 sm:px-6 ${
+                  activeSection === 'projects' ? 'max-w-[1380px]' : 'max-w-[1160px]'
+                }`}
+              >
                 <Callout
                   size="sm"
                   tone={
@@ -564,7 +573,16 @@ export function App() {
             )}
 
             {/* Active view content */}
-            <main className="mx-auto w-full max-w-[1160px] px-4 py-5 sm:px-6">
+            <main
+              className={`mx-auto w-full px-4 py-5 sm:px-6 ${
+                activeSection === 'projects' ? 'max-w-[1380px]' : 'max-w-[1160px]'
+              }`}
+            >
+            <ErrorBoundary
+              compact
+              resetKey={`${activeSection}:${activeProject?.id ?? ''}`}
+              sectionLabel={SECTION_LABELS[activeSection]}
+            >
             <Suspense fallback={<ViewFallback />}>
               {activeSection === 'overview' && (
                 <OverviewView
@@ -697,6 +715,7 @@ export function App() {
                 />
               )}
             </Suspense>
+            </ErrorBoundary>
             </main>
           </SidebarLayout.Content>
 
@@ -709,7 +728,13 @@ export function App() {
                 projects={ws.projects}
                 activeProjectId={consoleState.activeProjectId || activeProject?.id || ''}
                 sourceFilter={consoleState.sourceFilter}
-                running={consoleState.running}
+                running={
+                  consoleState.running ||
+                  sync.syncingAll ||
+                  sync.auditingAllDeps ||
+                  sync.syncingIds.size > 0 ||
+                  sync.auditingIds.size > 0
+                }
                 onClose={consoleState.closeDrawer}
                 onClear={consoleState.clearLogs}
                 onChangeProjectId={consoleState.setActiveProjectId}

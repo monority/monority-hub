@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { ThemeProvider } from '@monority/ui/theme-provider';
 import App from './App.tsx';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import './index.css';
 
 createRoot(document.getElementById('root')!).render(
@@ -11,6 +12,8 @@ createRoot(document.getElementById('root')!).render(
     defaultBorder="subtle"
     defaultDensity="compact"
   >
-    <App />
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
   </ThemeProvider>
 );

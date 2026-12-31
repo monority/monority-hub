@@ -85,7 +85,7 @@ export function decodeBase64Utf8(base64Content: string): string {
 }
 
 export function normalizeVersion(version?: string): string {
-  if (!version) return '';
+  if (typeof version !== 'string' || !version) return '';
   return version.trim().replace(/^v/i, '').toLowerCase();
 }
 
@@ -223,23 +223,25 @@ interface RawGitHubContent {
 }
 
 function mapReleases(rawReleases: RawGitHubRelease[]): AppRelease[] {
+  if (!Array.isArray(rawReleases)) return [];
   return rawReleases
-    .filter((rel) => !rel.draft)
+    .filter((rel) => rel && typeof rel === 'object' && !rel.draft && typeof rel.tag_name === 'string')
     .map((rel) => {
-      const assets: ReleaseAsset[] = (rel.assets ?? []).map((asset) => ({
-        name: asset.name,
-        size: asset.size,
-        downloadUrl: asset.browser_download_url,
+      const rawAssets = Array.isArray(rel.assets) ? rel.assets : [];
+      const assets: ReleaseAsset[] = rawAssets.map((asset) => ({
+        name: String(asset.name ?? ''),
+        size: typeof asset.size === 'number' ? asset.size : 0,
+        downloadUrl: String(asset.browser_download_url ?? ''),
         downloadCount: asset.download_count,
       }));
       return {
-        id: `gh-${rel.id}`,
+        id: `gh-${rel.id ?? rel.tag_name}`,
         tag: rel.tag_name,
-        title: rel.name?.trim() || rel.tag_name,
-        publishedAt: rel.published_at || rel.created_at,
-        body: rel.body?.trim() || 'Aucune note de version publiée sur GitHub.',
+        title: (typeof rel.name === 'string' && rel.name.trim()) || rel.tag_name,
+        publishedAt: rel.published_at || rel.created_at || new Date().toISOString(),
+        body: (typeof rel.body === 'string' && rel.body.trim()) || 'Aucune note de version publiée sur GitHub.',
         prerelease: Boolean(rel.prerelease),
-        htmlUrl: rel.html_url,
+        htmlUrl: typeof rel.html_url === 'string' ? rel.html_url : '',
         assets,
       };
     });
@@ -249,24 +251,27 @@ async function fetchReleasesOrTags(repoSlug: string): Promise<AppRelease[]> {
   const releasesRes = await fetchGitHubJson<RawGitHubRelease[]>(
     `/repos/${repoSlug}/releases?per_page=8`
   );
-  if (releasesRes.data && releasesRes.data.length > 0) {
+  if (Array.isArray(releasesRes.data) && releasesRes.data.length > 0) {
     return mapReleases(releasesRes.data);
   }
 
   const tagsRes = await fetchGitHubJson<RawGitHubTag[]>(`/repos/${repoSlug}/tags?per_page=6`);
-  if (tagsRes.data && tagsRes.data.length > 0) {
-    return tagsRes.data.map((tag, index) => ({
-      id: `tag-${tag.name}-${index}`,
-      tag: tag.name,
-      title: `Tag ${tag.name}`,
-      publishedAt: new Date().toISOString(),
-      body: tag.commit?.sha
-        ? `Tag Git synchronisé depuis GitHub (commit \`${tag.commit.sha.slice(0, 7)}\`).`
-        : 'Tag Git synchronisé depuis GitHub.',
-      prerelease: /alpha|beta|rc/i.test(tag.name),
-      htmlUrl: `https://github.com/${repoSlug}/releases/tag/${encodeURIComponent(tag.name)}`,
-      assets: [],
-    }));
+  if (Array.isArray(tagsRes.data) && tagsRes.data.length > 0) {
+    return tagsRes.data
+      .filter((tag) => tag && typeof tag.name === 'string' && tag.name.length > 0)
+      .map((tag, index) => ({
+        id: `tag-${tag.name}-${index}`,
+        tag: tag.name,
+        title: `Tag ${tag.name}`,
+        publishedAt: new Date().toISOString(),
+        body:
+          typeof tag.commit?.sha === 'string' && tag.commit.sha.length > 0
+            ? `Tag Git synchronisé depuis GitHub (commit \`${tag.commit.sha.slice(0, 7)}\`).`
+            : 'Tag Git synchronisé depuis GitHub.',
+        prerelease: /alpha|beta|rc/i.test(tag.name),
+        htmlUrl: `https://github.com/${repoSlug}/releases/tag/${encodeURIComponent(tag.name)}`,
+        assets: [],
+      }));
   }
 
   return [];
@@ -445,7 +450,7 @@ export async function pullGitHubUpdates(
 }
 
 export function formatRelativeDate(isoDate?: string): string {
-  if (!isoDate) return 'Jamais';
+  if (typeof isoDate !== 'string' || !isoDate) return 'Jamais';
   const date = new Date(isoDate);
   if (Number.isNaN(date.getTime())) return 'Date inconnue';
   return new Intl.DateTimeFormat('fr-FR', {
@@ -500,12 +505,13 @@ export async function fetchUserPublicRepos(
 
   const res = await fetchGitHubJson<RawListedGitHubRepo[]>(endpoint);
 
-  if (res.error || !res.data) {
+  if (res.error || !Array.isArray(res.data)) {
     return { error: res.error || `Impossible de lister les dépôts de @${cleanUser}.` };
   }
 
   const repos: DiscoveredRepo[] = res.data
     .filter((r) => {
+      if (!r || typeof r !== 'object' || typeof r.full_name !== 'string') return false;
       if (r.fork || r.archived) return false;
       if (useAuthenticatedListing && r.owner?.login) {
         return r.owner.login.toLowerCase() === cleanUser.toLowerCase();
@@ -515,13 +521,13 @@ export async function fetchUserPublicRepos(
     .map((r) => ({
       name: r.name,
       fullName: r.full_name,
-      description: r.description?.trim() || `Dépôt ${r.full_name}`,
-      homepage: r.homepage?.trim() || undefined,
+      description: (typeof r.description === 'string' && r.description.trim()) || `Dépôt ${r.full_name}`,
+      homepage: (typeof r.homepage === 'string' && r.homepage.trim()) || undefined,
       isPrivate: Boolean(r.private),
       licenseSpdx:
         r.license?.spdx_id && r.license.spdx_id !== 'NOASSERTION' ? r.license.spdx_id : 'MIT',
-      pushedAt: r.pushed_at,
-      stars: r.stargazers_count,
+      pushedAt: typeof r.pushed_at === 'string' ? r.pushed_at : undefined,
+      stars: typeof r.stargazers_count === 'number' ? r.stargazers_count : 0,
     }));
 
   return { repos, includedPrivate: useAuthenticatedListing };
