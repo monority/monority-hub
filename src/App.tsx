@@ -475,7 +475,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setPaletteOpen(true)}
-                className="flex h-7 items-center justify-between gap-3 rounded-md border border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)]/60 px-2.5 text-xs text-[var(--mr-text-secondary)] transition-colors hover:border-[var(--mr-border-control)] hover:text-[var(--mr-text-primary)] sm:w-52"
+                className="flex h-[var(--mr-size-control-sm)] items-center justify-between gap-3 rounded-md border border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)]/60 px-2.5 text-xs text-[var(--mr-text-secondary)] transition-colors hover:border-[var(--mr-border-control)] hover:text-[var(--mr-text-primary)] sm:w-52"
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <Search className="h-3.5 w-3.5 shrink-0 text-[var(--mr-text-tertiary)]" />
@@ -491,7 +491,7 @@ export function App() {
                   type="button"
                   onClick={consoleState.toggleDrawer}
                   aria-pressed={consoleState.open}
-                  className={`relative inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors ${
+                  className={`relative inline-flex h-[var(--mr-size-control-sm)] items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors ${
                     consoleState.open
                       ? 'border-[var(--mr-accent-solid)] bg-[var(--mr-bg-sunken)] text-[var(--mr-text-primary)]'
                       : 'border-[var(--mr-border-default)] bg-transparent text-[var(--mr-text-secondary)] hover:bg-[var(--mr-bg-sunken)] hover:text-[var(--mr-text-primary)]'
@@ -720,37 +720,53 @@ export function App() {
           </SidebarLayout.Content>
 
           {/* Integrated Collapsible Console / Terminal Drawer (Ctrl+`) */}
-          {consoleState.open && (
-            <SidebarLayout.Footer flush className="border-t-0">
-              <TerminalDrawer
-                open={consoleState.open}
-                entries={consoleState.entries}
-                projects={ws.projects}
-                activeProjectId={consoleState.activeProjectId || activeProject?.id || ''}
-                sourceFilter={consoleState.sourceFilter}
-                running={
-                  consoleState.running ||
-                  sync.syncingAll ||
-                  sync.auditingAllDeps ||
-                  sync.syncingIds.size > 0 ||
-                  sync.auditingIds.size > 0
-                }
-                onClose={consoleState.closeDrawer}
-                onClear={consoleState.clearLogs}
-                onChangeProjectId={consoleState.setActiveProjectId}
-                onChangeSourceFilter={consoleState.setSourceFilter}
-                onRunCommand={(project, command, label) =>
-                  void consoleState.handleRunCommand(project, command, label)
-                }
-                onGitAction={(project, action) =>
-                  void consoleState.handleGitAction(project, action, ws.handleUpdateProject)
-                }
-                onOpenLocalTool={(project, target) =>
-                  void consoleState.handleOpenLocalTool(project, target)
-                }
-              />
-            </SidebarLayout.Footer>
-          )}
+          {consoleState.open && (() => {
+            const SidebarFooterSlot = SidebarLayout.Footer;
+            const drawerNode = (
+              <ErrorBoundary compact resetKey="terminal-drawer" sectionLabel="Console">
+                <TerminalDrawer
+                  open={consoleState.open}
+                  entries={consoleState.entries}
+                  projects={ws.projects}
+                  activeProjectId={consoleState.activeProjectId || activeProject?.id || ''}
+                  sourceFilter={consoleState.sourceFilter}
+                  running={
+                    consoleState.running ||
+                    sync.syncingAll ||
+                    sync.auditingAllDeps ||
+                    sync.syncingIds.size > 0 ||
+                    sync.auditingIds.size > 0
+                  }
+                  onClose={consoleState.closeDrawer}
+                  onClear={consoleState.clearLogs}
+                  onChangeProjectId={consoleState.setActiveProjectId}
+                  onChangeSourceFilter={consoleState.setSourceFilter}
+                  onRunCommand={(project, command, label) =>
+                    void consoleState.handleRunCommand(project, command, label)
+                  }
+                  onGitAction={(project, action) =>
+                    void consoleState.handleGitAction(project, action, ws.handleUpdateProject)
+                  }
+                  onOpenLocalTool={(project, target) =>
+                    void consoleState.handleOpenLocalTool(project, target)
+                  }
+                />
+              </ErrorBoundary>
+            );
+
+            return typeof SidebarFooterSlot === 'function' ? (
+              <SidebarFooterSlot flush className="border-t-0">
+                {drawerNode}
+              </SidebarFooterSlot>
+            ) : (
+              <footer
+                className="mr-sidebar-layout__footer block shrink-0 min-w-0 border-t-0 bg-[var(--mr-bg-surface)] p-0"
+                data-flush="true"
+              >
+                {drawerNode}
+              </footer>
+            );
+          })()}
         </SidebarLayout.Main>
       </SidebarLayout>
 

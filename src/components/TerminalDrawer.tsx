@@ -13,6 +13,7 @@ import {
 import { Button } from '@monority/ui/button';
 import { CopyButton } from '@monority/ui/copy-button';
 import { IconButton } from '@monority/ui/icon-button';
+import { SegmentedControl } from '@monority/ui/segmented-control';
 import { Select } from '@monority/ui/select';
 import { Spinner } from '@monority/ui/spinner';
 import { Tooltip } from '@monority/ui/tooltip';
@@ -147,25 +148,13 @@ export function TerminalDrawer({
           <div className="hidden h-4 w-px bg-[var(--mr-border-subtle)] sm:block" />
 
           {/* Source Filter Tabs */}
-          <div className="flex items-center gap-0.5 rounded-md bg-[var(--mr-bg-sunken)] p-0.5">
-            {SOURCE_TABS.map((tab) => {
-              const active = sourceFilter === tab.value;
-              return (
-                <button
-                  key={tab.value}
-                  type="button"
-                  onClick={() => onChangeSourceFilter(tab.value)}
-                  className={`whitespace-nowrap rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                    active
-                      ? 'bg-[var(--mr-bg-surface)] text-[var(--mr-text-primary)] shadow-xs'
-                      : 'text-[var(--mr-text-tertiary)] hover:text-[var(--mr-text-primary)]'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
+          <SegmentedControl
+            size="sm"
+            aria-label="Filtrer la console par source"
+            value={sourceFilter}
+            onValueChange={(v) => onChangeSourceFilter(v as 'all' | ConsoleSource)}
+            options={SOURCE_TABS}
+          />
         </div>
 
         <div className="flex shrink-0 items-center gap-1">

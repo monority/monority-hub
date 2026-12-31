@@ -846,7 +846,7 @@ export function ProjectsView({
                                   loading={isRowSyncing}
                                   label={`Synchroniser ${project.name}`}
                                   onClick={() => onFullSyncOne(project.id)}
-                                  className="h-6 w-6"
+                                  className="h-6 min-h-0 w-6"
                                 >
                                   <RefreshCw className="h-3 w-3" />
                                 </IconButton>
@@ -985,7 +985,7 @@ export function ProjectsView({
                             href={githubUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--mr-text-secondary)] transition-colors hover:bg-[var(--mr-bg-sunken)] hover:text-[var(--mr-text-primary)]"
+                            className="inline-flex h-[var(--mr-size-control-sm)] w-[var(--mr-size-control-sm)] items-center justify-center rounded-md text-[var(--mr-text-secondary)] transition-colors hover:bg-[var(--mr-bg-sunken)] hover:text-[var(--mr-text-primary)]"
                             aria-label="Ouvrir sur GitHub"
                           >
                             <ExternalLink className="h-3.5 w-3.5" />
@@ -1008,13 +1008,14 @@ export function ProjectsView({
                         <DropdownMenu
                           align="end"
                           trigger={
-                            <button
-                              type="button"
-                              aria-label="Options de synchronisation et actions"
-                              className="inline-flex h-8 items-center justify-center rounded-r-md border-l border-white/20 bg-[var(--mr-accent-solid)] px-2 text-white transition-opacity hover:opacity-90"
+                            <IconButton
+                              size="sm"
+                              variant="primary"
+                              label="Options de synchronisation et actions"
+                              className="rounded-l-none border-l border-white/20"
                             >
                               <ChevronDown className="h-3.5 w-3.5" />
-                            </button>
+                            </IconButton>
                           }
                           items={
                             [

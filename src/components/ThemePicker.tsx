@@ -3,6 +3,7 @@ import { Check, Palette } from 'lucide-react';
 import { Button } from '@monority/ui/button';
 import { Divider } from '@monority/ui/divider';
 import { useTheme } from '@monority/ui/hooks';
+import { IconButton } from '@monority/ui/icon-button';
 import { Popover } from '@monority/ui/popover';
 
 const THEME_OPTIONS = [
@@ -50,15 +51,26 @@ export function ThemePicker({ compact = false }: ThemePickerProps) {
       side="bottom"
       contentClassName="w-72 p-3.5"
       trigger={
-        <Button
-          variant="outline"
-          size="sm"
-          iconLeading={<Palette className="h-3.5 w-3.5" />}
-          aria-label="Choisir le thème Monority"
-          title={`Thème actif : ${activeMeta.label}`}
-        >
-          {!compact && <span className="hidden sm:inline">{activeMeta.label}</span>}
-        </Button>
+        compact ? (
+          <IconButton
+            variant="ghost"
+            size="sm"
+            label={`Choisir le thème Monority (${activeMeta.label})`}
+            title={`Thème actif : ${activeMeta.label}`}
+          >
+            <Palette className="h-3.5 w-3.5" />
+          </IconButton>
+        ) : (
+          <Button
+            variant="outline"
+            size="sm"
+            iconLeading={<Palette className="h-3.5 w-3.5" />}
+            aria-label="Choisir le thème Monority"
+            title={`Thème actif : ${activeMeta.label}`}
+          >
+            <span className="hidden sm:inline">{activeMeta.label}</span>
+          </Button>
+        )
       }
     >
       <div className="space-y-3">
