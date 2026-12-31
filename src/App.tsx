@@ -424,16 +424,21 @@ export function App() {
         </div>
       )}
 
-      <SidebarLayout viewport sidebarWidth="md" collapsible className="w-full">
+      <SidebarLayout
+        viewport
+        sidebarWidth="md"
+        collapsible
+        className="flex h-full min-h-0 w-full overflow-hidden"
+      >
         {/* Desktop sidebar */}
-        <SidebarLayout.Sidebar className="hidden gap-0 p-0 lg:flex">
+        <SidebarLayout.Sidebar className="hidden h-full min-h-0 gap-0 overflow-hidden p-0 lg:flex">
           {renderSidebarNav()}
         </SidebarLayout.Sidebar>
 
         {/* Main workspace column */}
-        <SidebarLayout.Main>
+        <SidebarLayout.Main className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {/* Crisp single-row top bar */}
-          <SidebarLayout.Header className="h-12 min-h-0 flex-nowrap justify-between gap-4 py-0 sm:px-6">
+          <SidebarLayout.Header className="h-12 min-h-0 shrink-0 flex-nowrap justify-between gap-4 py-0 sm:px-6">
             <div className="flex min-w-0 items-center gap-2">
               <IconButton
                 label="Ouvrir le menu"
@@ -546,12 +551,12 @@ export function App() {
           </SidebarLayout.Header>
 
           {/* Single dedicated scrollable workspace viewport */}
-          <SidebarLayout.Content className="p-0">
+          <SidebarLayout.Content className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-0">
             {/* Inline feedback bar */}
             {ws.feedback && (
               <div
                 className={`mx-auto w-full px-4 pt-4 sm:px-6 ${
-                  activeSection === 'projects' ? 'max-w-[1380px]' : 'max-w-[1160px]'
+                  activeSection === 'projects' ? 'max-w-[1680px]' : 'max-w-[1160px]'
                 }`}
               >
                 <Callout
@@ -575,7 +580,7 @@ export function App() {
             {/* Active view content */}
             <main
               className={`mx-auto w-full px-4 py-5 sm:px-6 ${
-                activeSection === 'projects' ? 'max-w-[1380px]' : 'max-w-[1160px]'
+                activeSection === 'projects' ? 'max-w-[1680px]' : 'max-w-[1160px]'
               }`}
             >
             <ErrorBoundary

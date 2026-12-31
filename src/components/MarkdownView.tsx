@@ -62,7 +62,7 @@ function renderInline(
       nodes.push(
         <code
           key={`code-${keyIdx++}`}
-          className="rounded border border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)] px-1.5 py-0.5 font-mono text-[0.85em] text-[var(--mr-text-primary)]"
+          className="break-words rounded border border-[var(--mr-border-subtle)] bg-[var(--mr-bg-sunken)] px-1.5 py-0.5 font-mono text-[0.85em] text-[var(--mr-text-primary)]"
         >
           {token.slice(1, -1)}
         </code>
@@ -420,5 +420,5 @@ export function MarkdownView({ content, compact = false, onSelectPath }: Markdow
     }
   }
 
-  return <div className="min-w-0">{blocks}</div>;
+  return <div className="min-w-0 break-words">{blocks}</div>;
 }

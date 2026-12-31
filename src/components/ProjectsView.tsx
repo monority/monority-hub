@@ -16,6 +16,8 @@ import {
   ListChecks,
   Lock,
   Merge,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pin,
   Plus,
   RefreshCw,
@@ -190,6 +192,7 @@ export function ProjectsView({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [mobileShowDetail, setMobileShowDetail] = useState(Boolean(openProjectId));
+  const [listCollapsed, setListCollapsed] = useState(false);
 
   // Detail form state
   const [editSummary, setEditSummary] = useState('');
@@ -601,10 +604,24 @@ export function ProjectsView({
         </Card>
       ) : (
         /* Master-Detail Split Layout: Project List Left + Direct Detail Right */
-        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[308px_minmax(0,1fr)] xl:grid-cols-[332px_minmax(0,1fr)]">
+        <div
+          className={`grid grid-cols-1 items-start gap-4 ${
+            listCollapsed
+              ? ''
+              : 'lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)]'
+          }`}
+        >
           {/* LEFT PANE: Compact Project List */}
           <aside
-            className={`${mobileShowDetail ? 'hidden lg:block' : 'block'} lg:sticky lg:top-4`}
+            className={`${
+              mobileShowDetail
+                ? listCollapsed
+                  ? 'hidden'
+                  : 'hidden lg:block'
+                : listCollapsed
+                  ? 'block lg:hidden'
+                  : 'block'
+            } lg:sticky lg:top-4`}
           >
             <Card padding="none" className="flex flex-col overflow-hidden">
               {/* Search + Batch toggle */}
@@ -720,7 +737,7 @@ export function ProjectsView({
               )}
 
               {/* Scrollable Project Rows */}
-              <div className="max-h-[calc(100vh-280px)] min-h-[240px] divide-y divide-[var(--mr-border-subtle)] overflow-y-auto overscroll-contain">
+              <div className="max-h-[min(65vh,calc(100dvh-260px))] min-h-[200px] divide-y divide-[var(--mr-border-subtle)] overflow-y-auto overscroll-contain">
                 {filteredProjects.length === 0 ? (
                   <p className="px-4 py-8 text-center text-xs text-[var(--mr-text-tertiary)]">
                     Aucun projet ne correspond à ce filtre.
@@ -880,7 +897,7 @@ export function ProjectsView({
 
           {/* RIGHT PANE: Direct Project Detail */}
           <section
-            className={`min-w-0 space-y-4 ${mobileShowDetail ? 'block' : 'hidden lg:block'}`}
+            className={`@container min-w-0 space-y-4 ${mobileShowDetail ? 'block' : 'hidden lg:block'}`}
           >
             {/* Mobile back button only */}
             <div className="lg:hidden">
@@ -906,13 +923,38 @@ export function ProjectsView({
                 />
               </Card>
             ) : (
-              <div className="space-y-4">
+              <div className="min-w-0 space-y-4">
                 {/* Direct Project Header Card */}
-                <Card padding="none" className="overflow-hidden">
-                  <div className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
+                <Card padding="none" className="min-w-0">
+                  <div className="flex flex-col gap-3 px-4 py-3.5 @[680px]:flex-row @[680px]:items-start @[680px]:justify-between @[680px]:px-5 @[680px]:py-4">
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="truncate font-display text-lg font-semibold tracking-tight text-[var(--mr-text-primary)]">
+                        <Tooltip
+                          content={
+                            listCollapsed
+                              ? 'Afficher la liste des projets'
+                              : 'Masquer la liste (plein écran)'
+                          }
+                        >
+                          <IconButton
+                            size="sm"
+                            variant="ghost"
+                            label={
+                              listCollapsed
+                                ? 'Afficher la liste des projets'
+                                : 'Masquer la liste des projets'
+                            }
+                            className="hidden lg:inline-flex"
+                            onClick={() => setListCollapsed((prev) => !prev)}
+                          >
+                            {listCollapsed ? (
+                              <PanelLeftOpen className="h-3.5 w-3.5" />
+                            ) : (
+                              <PanelLeftClose className="h-3.5 w-3.5" />
+                            )}
+                          </IconButton>
+                        </Tooltip>
+                        <h2 className="break-words font-display text-lg font-semibold tracking-tight text-[var(--mr-text-primary)]">
                           {activeProject.name}
                         </h2>
                         {totalVulns > 0 && (
@@ -929,8 +971,8 @@ export function ProjectsView({
 
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--mr-text-secondary)]">
                         {activeProject.repo && (
-                          <span className="inline-flex items-center gap-1 font-mono">
-                            {activeProject.isPrivate && <Lock className="h-3 w-3" />}
+                          <span className="inline-flex items-center gap-1 break-all font-mono">
+                            {activeProject.isPrivate && <Lock className="h-3 w-3 shrink-0" />}
                             {activeProject.repo}
                           </span>
                         )}
@@ -1101,11 +1143,11 @@ export function ProjectsView({
                     </div>
                   </div>
 
-                  {/* Flush Tab Strip Attached Directly to Project Header */}
-                  <div className="border-t border-[var(--mr-border-subtle)] px-4">
+                  {/* Adaptive Tab Strip Attached Directly to Project Header */}
+                  <div className="overflow-x-auto border-t border-[var(--mr-border-subtle)] px-3 @[680px]:px-4">
                     <Tabs
                       size="sm"
-                      variant="flush"
+                      variant="default"
                       value={activeTab}
                       onValueChange={(v) => onChangeTab(v as ProjectDetailTab)}
                       items={[
@@ -1162,7 +1204,7 @@ export function ProjectsView({
                           return (
                             <div
                               key={`${issue.kind}-${idx}`}
-                              className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                              className="flex flex-col gap-2 px-4 py-3 @[560px]:flex-row @[560px]:items-center @[560px]:justify-between"
                             >
                               <div className="min-w-0 space-y-0.5">
                                 <div className="flex flex-wrap items-center gap-2">
@@ -1177,14 +1219,14 @@ export function ProjectsView({
                                     {issue.title}
                                   </span>
                                 </div>
-                                <p className="text-xs text-[var(--mr-text-secondary)]">
+                                <p className="break-words text-xs text-[var(--mr-text-secondary)]">
                                   {issue.detail}
                                 </p>
                               </div>
                               <Button
                                 size="sm"
                                 variant="outline"
-                                className="shrink-0 self-start sm:self-center"
+                                className="shrink-0 self-start @[560px]:self-center"
                                 onClick={act.run}
                               >
                                 {act.label}
@@ -1195,11 +1237,11 @@ export function ProjectsView({
                       </Card>
                     )}
 
-                    <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+                    <div className="grid grid-cols-1 gap-4 @[860px]:grid-cols-12">
                       {/* Left Column: PC vs GitHub + Local Git */}
-                      <div className="space-y-4 xl:col-span-7">
-                        <Card padding="md" className="space-y-3.5">
-                          <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0 space-y-4 @[860px]:col-span-7">
+                        <Card padding="md" className="min-w-0 space-y-3.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <h3 className="text-sm font-semibold text-[var(--mr-text-primary)]">
                               État PC vs GitHub
                             </h3>
@@ -1217,15 +1259,15 @@ export function ProjectsView({
 
                           <p className="text-xs text-[var(--mr-text-secondary)]">{pcDiff.detail}</p>
 
-                          <DataList items={pcDataItems} />
+                          <DataList size="sm" items={pcDataItems} />
 
                           {!activeProject.repo && (
                             <div className="space-y-3 border-t border-[var(--mr-border-subtle)] pt-3.5">
                               <form
                                 onSubmit={(e) => void handleLinkRepo(e)}
-                                className="flex gap-2"
+                                className="flex flex-col gap-2 @[460px]:flex-row"
                               >
-                                <div className="flex-1">
+                                <div className="min-w-0 flex-1">
                                   <Input
                                     size="sm"
                                     value={linkRepoInput}
@@ -1245,8 +1287,8 @@ export function ProjectsView({
                               </form>
 
                               {unlinkedGitHubProjects.length > 0 && (
-                                <div className="flex gap-2">
-                                  <div className="flex-1">
+                                <div className="flex flex-col gap-2 @[460px]:flex-row">
+                                  <div className="min-w-0 flex-1">
                                     <Select
                                       size="sm"
                                       value={mergeTargetId}
@@ -1402,8 +1444,8 @@ export function ProjectsView({
                       </div>
 
                       {/* Right Column: Project Info & Notes */}
-                      <div className="xl:col-span-5">
-                        <Card padding="md">
+                      <div className="min-w-0 @[860px]:col-span-5">
+                        <Card padding="md" className="min-w-0">
                           <form onSubmit={handleSaveDetails} className="space-y-3.5">
                             <div className="flex items-center justify-between gap-2">
                               <h3 className="text-sm font-semibold text-[var(--mr-text-primary)]">
@@ -1464,10 +1506,10 @@ export function ProjectsView({
 
                 {/* TAB 2: DÉPENDANCES & CVE */}
                 {activeTab === 'dependencies' && (
-                  <div className="space-y-3.5">
-                    <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="flex flex-wrap items-center gap-2.5">
-                        <div className="w-48">
+                  <div className="min-w-0 space-y-3.5">
+                    <div className="flex flex-col gap-2.5 @[660px]:flex-row @[660px]:items-center @[660px]:justify-between">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <div className="w-full @[440px]:w-48">
                           <SearchField
                             size="sm"
                             clearable
@@ -1489,7 +1531,7 @@ export function ProjectsView({
                         />
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
                         {projectDeps.length > 0 && (
                           <Button
                             size="sm"
@@ -1703,11 +1745,11 @@ export function ProjectsView({
                             return (
                               <div
                                 key={entry.id}
-                                className="flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                                className="flex flex-col gap-2.5 px-4 py-3 @[600px]:flex-row @[600px]:items-center @[600px]:justify-between"
                               >
-                                <div className="min-w-0 sm:w-48">
-                                  <div className="flex items-center gap-2">
-                                    <span className="truncate font-mono text-xs font-semibold text-[var(--mr-text-primary)]">
+                                <div className="min-w-0 @[600px]:w-48 @[600px]:shrink-0">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="break-all font-mono text-xs font-semibold text-[var(--mr-text-primary)]">
                                       {entry.key}
                                     </span>
                                     {entry.required && !entry.configured && (
@@ -1722,8 +1764,8 @@ export function ProjectsView({
                                   </p>
                                 </div>
 
-                                <div className="flex flex-1 items-center gap-1.5">
-                                  <div className="flex-1">
+                                <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                                  <div className="min-w-0 flex-1">
                                     <Input
                                       size="sm"
                                       type={revealed ? 'text' : 'password'}
@@ -1893,7 +1935,7 @@ export function ProjectsView({
                         )}
                       </Card>
                     ) : (
-                      <Card padding="lg">
+                      <Card padding="lg" className="min-w-0 overflow-hidden">
                         {docEditing ? (
                           <Textarea
                             rows={16}
@@ -1917,7 +1959,7 @@ export function ProjectsView({
                             content={activeProject.docMarkdown || '_Aucun README synchronisé._'}
                           />
                         ) : (
-                          <pre className="whitespace-pre-wrap font-mono text-xs leading-relaxed text-[var(--mr-text-secondary)]">
+                          <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-[var(--mr-text-secondary)]">
                             {activeProject.licenseText || 'Aucun texte de licence enregistré.'}
                           </pre>
                         )}
