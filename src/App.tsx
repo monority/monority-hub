@@ -22,6 +22,7 @@ import { Callout } from '@monority/ui/callout';
 import { IconButton } from '@monority/ui/icon-button';
 import { Kbd } from '@monority/ui/kbd';
 import { LogoMark } from '@monority/ui/logo-mark';
+import { SidebarLayout } from '@monority/ui/sidebar-layout';
 import { Spinner } from '@monority/ui/spinner';
 import { StatusDot } from '@monority/ui/status-dot';
 import { Tooltip } from '@monority/ui/tooltip';
@@ -407,7 +408,7 @@ export function App() {
   }
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-[var(--mr-bg-canvas)] text-[var(--mr-text-primary)]">
+    <div className="h-screen w-full overflow-hidden">
       {/* Mobile drawer overlay */}
       {mobileNavOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
@@ -418,53 +419,59 @@ export function App() {
         </div>
       )}
 
-      {/* Desktop fixed sidebar */}
-      <aside className="hidden h-full w-56 shrink-0 border-r border-[var(--mr-border-subtle)] bg-[var(--mr-bg-surface)] lg:block">
-        {renderSidebarNav()}
-      </aside>
+      <SidebarLayout viewport sidebarWidth="md" collapsible className="w-full">
+        {/* Desktop sidebar */}
+        <SidebarLayout.Sidebar className="hidden gap-0 p-0 lg:flex">
+          {renderSidebarNav()}
+        </SidebarLayout.Sidebar>
 
-      {/* Main workspace column */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Crisp single-row top bar */}
-        <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-[var(--mr-border-subtle)] bg-[var(--mr-bg-surface)] px-4 sm:px-6">
-          <div className="flex min-w-0 items-center gap-2">
-            <IconButton
-              label="Ouvrir le menu"
-              variant="ghost"
-              size="sm"
-              className="lg:hidden"
-              onClick={() => setMobileNavOpen(true)}
-            >
-              <Menu className="h-4 w-4" />
-            </IconButton>
+        {/* Main workspace column */}
+        <SidebarLayout.Main>
+          {/* Crisp single-row top bar */}
+          <SidebarLayout.Header className="h-12 min-h-0 flex-nowrap justify-between gap-4 py-0 sm:px-6">
+            <div className="flex min-w-0 items-center gap-2">
+              <IconButton
+                label="Ouvrir le menu"
+                variant="ghost"
+                size="sm"
+                className="lg:hidden"
+                onClick={() => setMobileNavOpen(true)}
+              >
+                <Menu className="h-4 w-4" />
+              </IconButton>
 
-            {activeSection === 'projects' && activeProject ? (
-              <nav aria-label="Fil d'Ariane" className="flex min-w-0 items-center gap-1.5 text-sm">
-                <button
-                  type="button"
-                  onClick={() => setOpenProjectId(null)}
-                  className="whitespace-nowrap text-[var(--mr-text-secondary)] transition-colors hover:text-[var(--mr-text-primary)]"
-                >
-                  Projets
-                </button>
-                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--mr-text-tertiary)]" />
-                <span className="truncate font-semibold text-[var(--mr-text-primary)]">
-                  {activeProject.name}
+              <SidebarLayout.Toggle
+                aria-label="Afficher ou masquer la barre latérale"
+                className="hidden lg:inline-flex"
+              />
+
+              {activeSection === 'projects' && activeProject ? (
+                <nav aria-label="Fil d'Ariane" className="flex min-w-0 items-center gap-1.5 text-sm">
+                  <button
+                    type="button"
+                    onClick={() => setOpenProjectId(null)}
+                    className="whitespace-nowrap text-[var(--mr-text-secondary)] transition-colors hover:text-[var(--mr-text-primary)]"
+                  >
+                    Projets
+                  </button>
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--mr-text-tertiary)]" />
+                  <span className="truncate font-semibold text-[var(--mr-text-primary)]">
+                    {activeProject.name}
+                  </span>
+                </nav>
+              ) : (
+                <span className="truncate text-sm font-semibold text-[var(--mr-text-primary)]">
+                  {SECTION_LABELS[activeSection]}
                 </span>
-              </nav>
-            ) : (
-              <span className="truncate text-sm font-semibold text-[var(--mr-text-primary)]">
-                {SECTION_LABELS[activeSection]}
-              </span>
-            )}
-          </div>
+              )}
+            </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setPaletteOpen(true)}
-              className="flex h-7 items-center justify-between gap-3 rounded-md border border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)]/60 px-2.5 text-xs text-[var(--mr-text-secondary)] transition-colors hover:border-[var(--mr-border-control)] hover:text-[var(--mr-text-primary)] sm:w-52"
-            >
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setPaletteOpen(true)}
+                className="flex h-7 items-center justify-between gap-3 rounded-md border border-[var(--mr-border-default)] bg-[var(--mr-bg-sunken)]/60 px-2.5 text-xs text-[var(--mr-text-secondary)] transition-colors hover:border-[var(--mr-border-control)] hover:text-[var(--mr-text-primary)] sm:w-52"
+              >
                 <span className="flex min-w-0 items-center gap-2">
                   <Search className="h-3.5 w-3.5 shrink-0 text-[var(--mr-text-tertiary)]" />
                   <span className="hidden truncate sm:inline">Rechercher…</span>
@@ -531,33 +538,33 @@ export function App() {
                 </IconButton>
               </Tooltip>
             </div>
-          </header>
+          </SidebarLayout.Header>
 
-        {/* Single dedicated scrollable workspace viewport */}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          {/* Inline feedback bar */}
-          {ws.feedback && (
-            <div className="mx-auto w-full max-w-[1160px] px-4 pt-4 sm:px-6">
-              <Callout
-                size="sm"
-                tone={
-                  ws.feedback.tone === 'error'
-                    ? 'danger'
-                    : ws.feedback.tone === 'warning'
-                      ? 'warning'
-                      : ws.feedback.tone === 'success'
-                        ? 'success'
-                        : 'neutral'
-                }
-                description={ws.feedback.message}
-                actionLabel="Fermer"
-                onAction={() => ws.setFeedback(null)}
-              />
-            </div>
-          )}
+          {/* Single dedicated scrollable workspace viewport */}
+          <SidebarLayout.Content className="p-0">
+            {/* Inline feedback bar */}
+            {ws.feedback && (
+              <div className="mx-auto w-full max-w-[1160px] px-4 pt-4 sm:px-6">
+                <Callout
+                  size="sm"
+                  tone={
+                    ws.feedback.tone === 'error'
+                      ? 'danger'
+                      : ws.feedback.tone === 'warning'
+                        ? 'warning'
+                        : ws.feedback.tone === 'success'
+                          ? 'success'
+                          : 'neutral'
+                  }
+                  description={ws.feedback.message}
+                  actionLabel="Fermer"
+                  onAction={() => ws.setFeedback(null)}
+                />
+              </div>
+            )}
 
-          {/* Active view content */}
-          <main className="mx-auto w-full max-w-[1160px] px-4 py-5 sm:px-6">
+            {/* Active view content */}
+            <main className="mx-auto w-full max-w-[1160px] px-4 py-5 sm:px-6">
             <Suspense fallback={<ViewFallback />}>
               {activeSection === 'overview' && (
                 <OverviewView
@@ -690,32 +697,37 @@ export function App() {
                 />
               )}
             </Suspense>
-          </main>
-        </div>
+            </main>
+          </SidebarLayout.Content>
 
-        {/* Integrated Collapsible Console / Terminal Drawer (Ctrl+`) */}
-        <TerminalDrawer
-          open={consoleState.open}
-          entries={consoleState.entries}
-          projects={ws.projects}
-          activeProjectId={consoleState.activeProjectId || activeProject?.id || ''}
-          sourceFilter={consoleState.sourceFilter}
-          running={consoleState.running}
-          onClose={consoleState.closeDrawer}
-          onClear={consoleState.clearLogs}
-          onChangeProjectId={consoleState.setActiveProjectId}
-          onChangeSourceFilter={consoleState.setSourceFilter}
-          onRunCommand={(project, command, label) =>
-            void consoleState.handleRunCommand(project, command, label)
-          }
-          onGitAction={(project, action) =>
-            void consoleState.handleGitAction(project, action, ws.handleUpdateProject)
-          }
-          onOpenLocalTool={(project, target) =>
-            void consoleState.handleOpenLocalTool(project, target)
-          }
-        />
-      </div>
+          {/* Integrated Collapsible Console / Terminal Drawer (Ctrl+`) */}
+          {consoleState.open && (
+            <SidebarLayout.Footer flush className="border-t-0">
+              <TerminalDrawer
+                open={consoleState.open}
+                entries={consoleState.entries}
+                projects={ws.projects}
+                activeProjectId={consoleState.activeProjectId || activeProject?.id || ''}
+                sourceFilter={consoleState.sourceFilter}
+                running={consoleState.running}
+                onClose={consoleState.closeDrawer}
+                onClear={consoleState.clearLogs}
+                onChangeProjectId={consoleState.setActiveProjectId}
+                onChangeSourceFilter={consoleState.setSourceFilter}
+                onRunCommand={(project, command, label) =>
+                  void consoleState.handleRunCommand(project, command, label)
+                }
+                onGitAction={(project, action) =>
+                  void consoleState.handleGitAction(project, action, ws.handleUpdateProject)
+                }
+                onOpenLocalTool={(project, target) =>
+                  void consoleState.handleOpenLocalTool(project, target)
+                }
+              />
+            </SidebarLayout.Footer>
+          )}
+        </SidebarLayout.Main>
+      </SidebarLayout>
 
       {/* Global Command Palette (Ctrl+K) */}
       <CommandPalette

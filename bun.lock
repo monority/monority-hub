@@ -5,7 +5,7 @@
     "": {
       "name": "react-example",
       "dependencies": {
-        "@monority/ui": "1.2.5",
+        "@monority/ui": "^1.2.7",
         "@tailwindcss/vite": "^4.3.3",
         "@tauri-apps/api": "^2.13.0",
         "@tauri-apps/cli": "^2.13.1",
@@ -92,7 +92,7 @@
 
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
-    "@monority/ui": ["@monority/ui@1.2.5", "", { "peerDependencies": { "react": "^19.0.0", "react-dom": "^19.0.0" } }, "sha512-q+fYD1hbqePHhE0mKecawdZ2oU0ieJ9bC6wufsF20mzKqyVhtT9If6VDRV981NKDckNmdZl9xvlD2sud8VH2xw=="],
+    "@monority/ui": ["@monority/ui@1.2.7", "", { "peerDependencies": { "react": "^19.0.0", "react-dom": "^19.0.0" } }, "sha512-DGnmcRFJPSr4HlhQc+CpwU2dTduQvBGSapI2eLCrPCLhM5TYjYt7mg1uWPHnqa/qUgreQ/1JrPHtVl2ZOh/8Hw=="],
 
     "@oxc-project/types": ["@oxc-project/types@0.163.0", "", {}, "sha512-qhrnX/CaAe5hmDfzReWpZifJ7hJ7hfR4ChsDF355GjyoQAJjB2wXy5aFvJqpNCu1sEevUO45REl7JgtF1X+y8w=="],
 

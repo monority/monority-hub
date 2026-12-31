@@ -1,5 +1,5 @@
-@import "tailwindcss";
 @import "@monority/ui/tailwind.css";
+@import "tailwindcss";
 @import "@monority/ui/tailwind-theme.css";
 @import "@monority/ui/fonts/jakarta.css";
 
@@ -28,16 +28,6 @@
   --font-mono: var(--mr-font-mono);
 }
 
-/* Flat matte surfaces — zero glossy sheen on cards/controls */
-:root,
-[data-theme],
-[data-depth] {
-  --mr-surface-sheen: none;
-  --mr-solid-sheen: none;
-  --mr-surface-edge-highlight: 0 0 0 0 transparent;
-  --mr-surface-edge-highlight-strong: 0 0 0 0 transparent;
-}
-
 @layer base {
   html,
   body,
@@ -46,70 +36,8 @@
     overscroll-behavior: none;
   }
 
-  html {
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-    text-rendering: optimizeLegibility;
-  }
-
-  body {
-    background-color: var(--mr-bg-canvas);
-    color: var(--mr-text-primary);
-    font-family: var(--mr-font-sans);
-  }
-
   h1,
   h2 {
     text-wrap: balance;
   }
-
-  /*
-   * Refined WebKit scrollbars (Chromium / Edge / Tauri WebView2 / Safari).
-   * IMPORTANT: Do NOT set `scrollbar-width` or `scrollbar-color` alongside
-   * `::-webkit-scrollbar`, otherwise Chromium 121+ disables all custom
-   * `::-webkit-scrollbar` styling and falls back to angular OS scrollbars.
-   */
-  ::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-  }
-
-  ::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  ::-webkit-scrollbar-thumb {
-    background-color: color-mix(in oklch, var(--mr-text-tertiary) 24%, transparent);
-    border-radius: 999px;
-    transition: background-color 150ms ease;
-  }
-
-  ::-webkit-scrollbar-thumb:hover {
-    background-color: color-mix(in oklch, var(--mr-text-tertiary) 52%, transparent);
-  }
-
-  ::-webkit-scrollbar-corner {
-    background: transparent;
-  }
-
-  /* Firefox fallback only (where ::-webkit-scrollbar is unsupported) */
-  @supports not selector(::-webkit-scrollbar) {
-    * {
-      scrollbar-width: thin;
-      scrollbar-color: color-mix(in oklch, var(--mr-text-tertiary) 35%, transparent) transparent;
-    }
-  }
-}
-
-/* Keep @monority/ui ScrollArea aligned with our custom scrollbar on Chromium */
-@supports selector(::-webkit-scrollbar) {
-  .mr-scroll-area:not([data-hide-scrollbar="true"]) {
-    scrollbar-width: auto;
-    scrollbar-color: auto;
-  }
-}
-
-/* Tighter top spacing for compact workspace page headers */
-.mr-page-header[data-size="sm"] {
-  padding-block: 0 var(--mr-space-3);
 }
